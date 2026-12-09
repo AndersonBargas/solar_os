@@ -1,0 +1,73 @@
+name: Port flush regression
+
+on:
+  push:
+    branches:
+      - ci/port-flush-tests
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or ref to test
+        required: false
+        default: feat/port-flush
+
+permissions:
+  contents: read
+
+concurrency:
+  group: port-flush-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-regression:
+    name: Host port consumers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/tests
+    steps:
+      - name: Check out test ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || 'feat/port-flush' }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev zlib1g-dev
+
+      - name: Run focused port regression
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -m unittest \
+            tests.test_native_stream_api \
+            tests.test_native_shell_io \
+            tests.test_native_tui \
+            tests.test_tui_lifecycle \
+            tests.test_usb_serial \
+            tests.test_native_core_api \
+            tests.test_native_bus_api \
+            tests.test_native_api_contract \
+            tests.test_native_api_layout \
+            tests.test_port_shell_lifecycle \
+            tests.test_tcp_stream \
+            tests.test_telnet_client \
+            tests.test_link_stream \
+            tests.test_ble_stream \
+            tests.test_runtime_boundaries \
+            tests.test_sram_lifecycle \
+            2>&1 | tee port-tests.log
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: port-flush-tests-${{ github.run_number }}
+          path: port-tests.log
+          retention-days: 14
