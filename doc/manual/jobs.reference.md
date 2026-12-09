@@ -10,8 +10,8 @@ packages_any = []
 # SolarOS Jobs
 
 This document covers the built-in background job registry. Jobs are autonomous
-workers such as log followers, DAQ capture, HTTP serving, Telnet shell access,
-SLIP, PPP, chatd, or NTP sync. Foreground applications are documented in
+workers such as log followers, DAQ capture, HTTP serving, Telnet or SSH shell
+access, SLIP, PPP, chatd, or NTP sync. Foreground applications are documented in
 [apps.md](apps.md), and shell commands are documented in
 [commands.md](commands.md). Port shells are sessions, started with
 `session create shell <port>` plus optional `--term`, `--charset`, and `--size`
@@ -1777,6 +1777,58 @@ The queue holds eight requests of at most 512 UTF-8 bytes. Request IDs support
 polling and cancellation through `solaros.speech`. Stopping the job cancels
 pending speech and releases the roughly 1.1 MiB PicoTTS engine allocation plus
 the selected TA and SG buffers.
+
+## sshd
+
+Remote SSH-2 shell server. The listener is a background job; each accepted
+connection is authenticated, attached to a normal SolarOS port-shell session,
+and carried over an encrypted SSH-2 transport.
+
+Usage:
+
+```text
+job start sshd [port] [--password password]
+job stop sshd
+job status sshd
+```
+
+Examples:
+
+```text
+job start sshd
+job start sshd 2222 --password local-secret
+ssh -p 2222 user@192.168.1.50
+```
+
+Notes:
+
+- The default port is `22`.
+- One remote client is supported at a time. Additional clients are disconnected
+  immediately.
+- The transport uses `curve25519-sha256` key exchange, an
+  `ecdsa-sha2-nistp256` (P-256) host key, and `aes128-ctr` or `aes256-ctr`
+  encryption with `hmac-sha2-256` integrity.
+  These algorithms are enabled by default in current OpenSSH clients.
+- Only the interactive shell channel is implemented. Remote command execution,
+  agent forwarding, X11 forwarding, and SFTP subsystems are not available.
+- The host key is created on first start and kept in
+  `/.ssh/ssh_host_ecdsa_key` so the client's known-hosts
+  entry stays valid. Without mounted storage the key is ephemeral and the
+  fingerprint changes on each start.
+- The SHA-256 host-key fingerprint is written to the system log when a client
+  connects. Compare it with the fingerprint offered by the client on first
+  connection before accepting it.
+- With `--password`, clients must authenticate with that password. Without it,
+  any user name is accepted through the SSH `none` method.
+- The password is transmitted inside the encrypted SSH transport, but it also
+  remains in the local shell history and in RAM. Use this service on trusted
+  networks and prefer a dedicated password.
+- `pty-req` supplies the terminal type and initial dimensions; `window-change`
+  updates the running shell dimensions.
+- While a client is attached, sshd holds a low-latency Wi-Fi lease. Disconnecting
+  restores the normal Wi-Fi power-save policy.
+- Remote sessions do not run `/.shell/startup`. Disconnecting closes the child
+  shell session and releases any foreground app or resource it owns.
 
 ## sump
 

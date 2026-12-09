@@ -31,6 +31,16 @@ overwritten. To replace a pair, preserve a backup first, then run
 Copy only the public key to the remote host's `authorized_keys`. Keep the
 private key on the device. The agent's storage tools cannot access `.ssh`.
 
+## Server host key
+
+The `sshd` job uses a separate host key, not the identity key above. On first
+start it creates a P-256 ECDSA host key at `/.ssh/ssh_host_ecdsa_key` and reuses
+it on later starts, so clients keep trusting the same known-hosts entry. The
+file is a SolarOS-specific binary record; copy it only between trusted devices.
+If storage is not mounted, the key is ephemeral and the server fingerprint
+changes on every start. The SHA-256 fingerprint is printed in the system log
+when a client connects.
+
 ## Quick reference
 
 solaros.ssh_keys provides default_paths, default_exists, status, public_key,
