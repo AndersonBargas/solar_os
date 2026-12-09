@@ -2678,17 +2678,35 @@ esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms)
     if (server == NULL || server->magic != SSHD_MAGIC) {
         return ESP_ERR_INVALID_ARG;
     }
-    const esp_err_t pending_err = sshd_flush_pending(server, timeout_ms);
-    if (pending_err == ESP_FAIL || pending_err == ESP_ERR_INVALID_STATE) {
-        return pending_err;
-    }
     const uint32_t start = sshd_now_ms(server);
     for (;;) {
-        const esp_err_t err = sshd_flush_tx(server);
-        if (server->tx_len == 0) {
+        if (server->disconnected || server->client_closed) {
+            return server->pending_len == 0 && server->tx_len == 0 ?
+                ESP_OK : ESP_ERR_INVALID_STATE;
+        }
+
+        if (server->pending_len > 0) {
+            uint32_t remaining = UINT32_MAX;
+            if (timeout_ms != UINT32_MAX) {
+                const uint32_t elapsed = sshd_now_ms(server) - start;
+                remaining = elapsed >= timeout_ms ? 0 : timeout_ms - elapsed;
+            }
+            const esp_err_t pending_err =
+                sshd_flush_pending(server, remaining);
+            if (pending_err == ESP_FAIL ||
+                pending_err == ESP_ERR_INVALID_STATE) {
+                return pending_err;
+            }
+            if (pending_err != ESP_OK && pending_err != ESP_ERR_TIMEOUT) {
+                return pending_err;
+            }
+        }
+
+        const esp_err_t tx_err = sshd_flush_tx(server);
+        if (server->pending_len == 0 && server->tx_len == 0) {
             return ESP_OK;
         }
-        if (err == ESP_FAIL || server->disconnected) {
+        if (tx_err == ESP_FAIL) {
             return ESP_ERR_INVALID_STATE;
         }
         if (timeout_ms != UINT32_MAX &&

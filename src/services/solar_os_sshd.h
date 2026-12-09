@@ -107,9 +107,10 @@ esp_err_t solar_os_sshd_write_channel(solar_os_sshd_t *server,
                                       size_t len,
                                       uint32_t timeout_ms);
 
-/* Push queued transport bytes, processing inbound packets (including a client
- * rekey) when the peer needs to catch up.  Returns when the queue is empty or
- * the timeout expires. */
+/* Drain coalesced channel data and queued transport bytes, processing inbound
+ * packets (including a client rekey) when the peer needs to catch up.  Returns
+ * ESP_OK only when both buffers are empty; ESP_ERR_TIMEOUT when output remains
+ * at the deadline. */
 esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms);
 
 /* Best-effort EOF/CLOSE for the session channel and a disconnect notice. */
