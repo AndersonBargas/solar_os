@@ -346,9 +346,9 @@ category = "Hardware tools"
 members = ["job_midi"]
 
 [groups.ssh]
-label = "SSH file and terminal clients"
+label = "SSH clients and shell server"
 category = "Networking"
-members = ["app_ssh", "app_scp", "app_sftp", "app_sftpsync"]
+members = ["app_ssh", "app_scp", "app_sftp", "app_sftpsync", "job_sshd"]
 
 [groups.http_client]
 label = "HTTP client and Curl"
@@ -3919,6 +3919,16 @@ label = "job.telnetd"
 depends = ["service_net"]
 sources = ["jobs/solar_os_telnetd_job.c"]
 capabilities = ["wifi"]
+
+[packages.job_sshd]
+label = "job.sshd"
+depends = ["core_runtime", "service_crypto", "service_wifi"]
+sources = [
+  "jobs/solar_os_sshd_job.c",
+  "services/solar_os_sshd.c",
+]
+requires = ["lwip", "mbedtls"]
+capabilities = ["wifi", "psram"]
 
 [packages.job_ftpd]
 label = "job.ftpd"

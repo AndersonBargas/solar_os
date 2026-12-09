@@ -1053,6 +1053,9 @@ static const char * const email_sync_values[] = {"once", "30", "60", "300", "900
 #if SOLAR_OS_PACKAGE_JOB_CHATD
 static const char * const chatd_values[] = {"7777", "--history", "--log"};
 #endif
+#if SOLAR_OS_PACKAGE_JOB_SSHD
+static const char * const sshd_values[] = {"22", "2222", "--password"};
+#endif
 #if SOLAR_OS_PACKAGE_JOB_TELNETD
 static const char * const telnetd_values[] = {"23", "2323", "--password"};
 #endif
@@ -2315,6 +2318,9 @@ static const char * const path_job_start_chatd_log[] = {
     "chatd",
     "--log",
 };
+#endif
+#if SOLAR_OS_PACKAGE_JOB_SSHD
+static const char * const path_job_start_sshd[] = {"job", "start", "sshd"};
 #endif
 #if SOLAR_OS_PACKAGE_JOB_TELNETD
 static const char * const path_job_start_telnetd[] = {"job", "start", "telnetd"};
@@ -3793,6 +3799,9 @@ static const shell_completion_rule_t shell_completion_rules[] = {
     SHELL_COMPLETION_STATIC(path_job_start_chatd, chatd_values),
     SHELL_COMPLETION_PATH(path_job_start_chatd_history, false),
     SHELL_COMPLETION_PATH(path_job_start_chatd_log, false),
+#endif
+#if SOLAR_OS_PACKAGE_JOB_SSHD
+    SHELL_COMPLETION_STATIC(path_job_start_sshd, sshd_values),
 #endif
 #if SOLAR_OS_PACKAGE_JOB_TELNETD
     SHELL_COMPLETION_STATIC(path_job_start_telnetd, telnetd_values),
