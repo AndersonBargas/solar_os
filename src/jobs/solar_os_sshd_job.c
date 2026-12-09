@@ -257,6 +257,16 @@ static esp_err_t sshd_port_write(void *user,
     return ESP_OK;
 }
 
+static esp_err_t sshd_port_flush(void *user, uint32_t timeout_ms)
+{
+    (void)user;
+    solar_os_sshd_t *server = sshd_engine();
+    if (server == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return solar_os_sshd_flush(server, timeout_ms);
+}
+
 static esp_err_t sshd_port_open(void *user)
 {
     (void)user;
@@ -281,6 +291,7 @@ static bool sshd_register_port(void)
         .capabilities = SOLAR_OS_PORT_CAP_READ | SOLAR_OS_PORT_CAP_WRITE,
         .read = sshd_port_read,
         .write = sshd_port_write,
+        .flush = sshd_port_flush,
         .open = sshd_port_open,
         .close = sshd_port_close,
         .user = &sshd_job,
