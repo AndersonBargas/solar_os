@@ -107,6 +107,8 @@ typedef struct {
     uint8_t stream_block[16];
     uint32_t seq;
     mbedtls_aes_context aes;
+    mbedtls_md_context_t hmac;
+    bool hmac_ready;
 } sshd_direction_t;
 
 typedef struct {
@@ -677,34 +679,28 @@ static esp_err_t sshd_send_packet_ex(solar_os_sshd_t *server,
 
     size_t mac_len = 0;
     if (server->tx.active) {
-        uint8_t mac[SSHD_MAC_LEN];
-        const mbedtls_md_info_t *info =
-            mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-        if (info == NULL) {
-            return ESP_ERR_NOT_SUPPORTED;
+        if (!server->tx.hmac_ready) {
+            return ESP_ERR_INVALID_STATE;
         }
+        uint8_t mac[SSHD_MAC_LEN];
         uint8_t seq_bytes[4] = {
             (uint8_t)(server->tx.seq >> 24),
             (uint8_t)(server->tx.seq >> 16),
             (uint8_t)(server->tx.seq >> 8),
             (uint8_t)server->tx.seq,
         };
-        mbedtls_md_context_t md;
-        mbedtls_md_init(&md);
-        int ret = mbedtls_md_setup(&md, info, 1);
+        int ret = mbedtls_md_hmac_reset(&server->tx.hmac);
         if (ret == 0) {
-            ret = mbedtls_md_hmac_starts(&md, server->tx.mac_key, 32);
+            ret = mbedtls_md_hmac_update(&server->tx.hmac,
+                                         seq_bytes,
+                                         sizeof(seq_bytes));
         }
         if (ret == 0) {
-            ret = mbedtls_md_hmac_update(&md, seq_bytes, sizeof(seq_bytes));
+            ret = mbedtls_md_hmac_update(&server->tx.hmac, packet, total);
         }
         if (ret == 0) {
-            ret = mbedtls_md_hmac_update(&md, packet, total);
+            ret = mbedtls_md_hmac_finish(&server->tx.hmac, mac);
         }
-        if (ret == 0) {
-            ret = mbedtls_md_hmac_finish(&md, mac);
-        }
-        mbedtls_md_free(&md);
         if (ret != 0) {
             return ESP_FAIL;
         }
@@ -817,9 +813,7 @@ static int sshd_try_parse_packet(solar_os_sshd_t *server,
     }
 
     if (server->rx.active) {
-        const mbedtls_md_info_t *info =
-            mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-        if (info == NULL) {
+        if (!server->rx.hmac_ready) {
             return -1;
         }
         uint8_t expected[SSHD_MAC_LEN];
@@ -829,22 +823,20 @@ static int sshd_try_parse_packet(solar_os_sshd_t *server,
             (uint8_t)(server->rx.seq >> 8),
             (uint8_t)server->rx.seq,
         };
-        mbedtls_md_context_t md;
-        mbedtls_md_init(&md);
-        int ret = mbedtls_md_setup(&md, info, 1);
+        int ret = mbedtls_md_hmac_reset(&server->rx.hmac);
         if (ret == 0) {
-            ret = mbedtls_md_hmac_starts(&md, server->rx.mac_key, 32);
+            ret = mbedtls_md_hmac_update(&server->rx.hmac,
+                                         seq_bytes,
+                                         sizeof(seq_bytes));
         }
         if (ret == 0) {
-            ret = mbedtls_md_hmac_update(&md, seq_bytes, sizeof(seq_bytes));
+            ret = mbedtls_md_hmac_update(&server->rx.hmac,
+                                         server->rx_raw,
+                                         plain_total);
         }
         if (ret == 0) {
-            ret = mbedtls_md_hmac_update(&md, server->rx_raw, plain_total);
+            ret = mbedtls_md_hmac_finish(&server->rx.hmac, expected);
         }
-        if (ret == 0) {
-            ret = mbedtls_md_hmac_finish(&md, expected);
-        }
-        mbedtls_md_free(&md);
         if (ret != 0) {
             return -1;
         }
@@ -1060,6 +1052,12 @@ static esp_err_t sshd_install_keys(sshd_direction_t *direction,
     memcpy(direction->key, pending->key, pending->key_len);
     direction->key_len = pending->key_len;
     memcpy(direction->mac_key, pending->mac_key, sizeof(direction->mac_key));
+    if (mbedtls_md_hmac_starts(&direction->hmac,
+                               direction->mac_key,
+                               sizeof(direction->mac_key)) != 0) {
+        return ESP_FAIL;
+    }
+    direction->hmac_ready = true;
     memcpy(direction->nonce, pending->iv, sizeof(direction->nonce));
     direction->nc_off = 0;
     memset(direction->stream_block, 0, sizeof(direction->stream_block));
@@ -2256,10 +2254,23 @@ esp_err_t solar_os_sshd_create(void *storage,
     mbedtls_ecp_group_init(&state->x25519);
     mbedtls_aes_init(&state->rx.aes);
     mbedtls_aes_init(&state->tx.aes);
+    mbedtls_md_init(&state->rx.hmac);
+    mbedtls_md_init(&state->tx.hmac);
     sshd_direction_reset(&state->rx);
     sshd_direction_reset(&state->tx);
 
-    int ret = mbedtls_ecp_group_load(&state->p256, MBEDTLS_ECP_DP_SECP256R1);
+    const mbedtls_md_info_t *hmac_info =
+        mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    int ret = hmac_info != NULL ? 0 : -1;
+    if (ret == 0) {
+        ret = mbedtls_md_setup(&state->rx.hmac, hmac_info, 1);
+    }
+    if (ret == 0) {
+        ret = mbedtls_md_setup(&state->tx.hmac, hmac_info, 1);
+    }
+    if (ret == 0) {
+        ret = mbedtls_ecp_group_load(&state->p256, MBEDTLS_ECP_DP_SECP256R1);
+    }
     if (ret == 0) {
         ret = mbedtls_mpi_read_binary(&state->host_d,
                                       config->host_key_secret,
@@ -2321,6 +2332,8 @@ void solar_os_sshd_destroy(solar_os_sshd_t *server)
     }
     mbedtls_aes_free(&server->rx.aes);
     mbedtls_aes_free(&server->tx.aes);
+    mbedtls_md_free(&server->rx.hmac);
+    mbedtls_md_free(&server->tx.hmac);
     mbedtls_ecp_group_free(&server->p256);
     mbedtls_ecp_group_free(&server->x25519);
     mbedtls_mpi_free(&server->host_d);
