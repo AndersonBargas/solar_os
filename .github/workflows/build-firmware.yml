@@ -1,0 +1,210 @@
+name: Build firmware artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: true
+        default: feat/sshd
+        type: string
+      environment:
+        description: PlatformIO environment (board target)
+        required: true
+        default: seeed_reterminal_sticky
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ inputs.environment }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ inputs.environment }} @ ${{ inputs.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Check out requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Show revision
+        run: |
+          git log -1 --format='%H %s'
+          printf 'version.txt: '
+          cat version.txt
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PlatformIO
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "platformio==6.2.0" "esptool==4.8.1"
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini', 'dependencies.lock') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-
+
+      - name: Validate target environment
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          case "$TARGET" in
+            *[!a-z0-9_]*) echo "Invalid PlatformIO environment: $TARGET" >&2; exit 2 ;;
+          esac
+          if ! grep -q "^\[env:${TARGET}\]$" platformio.ini; then
+            echo "Unknown environment '$TARGET'. Available environments:" >&2
+            sed -n 's/^\[env:\(.*\)\]$/\1/p' platformio.ini >&2
+            exit 2
+          fi
+
+      - name: Build firmware
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          set -o pipefail
+          pio run -e "$TARGET"
+
+      - name: Assemble firmware artifact
+        id: package
+        env:
+          TARGET: ${{ inputs.environment }}
+          REF_NAME: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+
+          BUILD_DIR=".pio/build/$TARGET"
+          OUT="artifact"
+          SHA=$(git rev-parse --short=12 HEAD)
+          APP="$OUT/${TARGET}-${SHA}-app.bin"
+          FULL="$OUT/${TARGET}-${SHA}-full.bin"
+
+          test -f "$BUILD_DIR/firmware.bin"
+          mkdir -p "$OUT"
+          cp "$BUILD_DIR/firmware.bin" "$APP"
+
+          if [ -f "$BUILD_DIR/firmware.factory.bin" ]; then
+            cp "$BUILD_DIR/firmware.factory.bin" "$FULL"
+          else
+            python3 - "$BUILD_DIR" "$FULL" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          build, output = sys.argv[1], sys.argv[2]
+          with open(os.path.join(build, "flasher_args.json"), encoding="utf-8") as handle:
+              meta = json.load(handle)
+          settings = meta["flash_settings"]
+          command = [
+              sys.executable, "-m", "esptool",
+              "--chip", meta["extra_esptool_args"]["chip"],
+              "merge_bin", "-o", output,
+              "--flash_mode", settings["flash_mode"],
+              "--flash_freq", settings["flash_freq"],
+              "--flash_size", settings["flash_size"],
+          ]
+          renames = {
+              "solar_os.bin": "firmware.bin",
+              "partition-table.bin": "partitions.bin",
+          }
+          for offset, relative in meta["flash_files"].items():
+              candidate = os.path.join(build, relative)
+              if not os.path.exists(candidate):
+                  base = os.path.basename(relative)
+                  candidate = os.path.join(build, renames.get(base, base))
+              if not os.path.exists(candidate):
+                  raise SystemExit(f"missing flash file for {offset}: {relative}")
+              command.extend([offset, candidate])
+          subprocess.run(command, check=True)
+          PY
+          fi
+
+          for name in flasher_args.json flash_args bootloader.bin partitions.bin ota_data_initial.bin; do
+            if [ -f "$BUILD_DIR/$name" ]; then
+              cp "$BUILD_DIR/$name" "$OUT/$name"
+            fi
+          done
+
+          CHIP=$(python3 - "$BUILD_DIR" <<'PY'
+          import json
+          import os
+          import sys
+
+          path = os.path.join(sys.argv[1], "flasher_args.json")
+          try:
+              with open(path, encoding="utf-8") as handle:
+                  print(json.load(handle)["extra_esptool_args"]["chip"])
+          except Exception:
+              print("esp32s3")
+          PY
+          )
+
+          cat > "$OUT/FLASH.md" <<MD
+          # SolarOS firmware artifact
+
+          - Target environment: \`$TARGET\`
+          - Requested ref: \`$REF_NAME\`
+          - Commit: \`$SHA\`
+          - Chip: \`$CHIP\`
+
+          ## Flash the full image
+
+          The full image contains the bootloader, partition table, initial OTA
+          data and the application. Write it at offset \`0x0\`.
+
+          \`\`\`text
+          esptool.py --chip $CHIP -p /dev/ttyACM0 -b 460800 write_flash 0x0 $(basename "$FULL")
+          \`\`\`
+
+          Use \`/dev/ttyUSB0\` with a USB-UART adapter, or the matching
+          \`/dev/cu.*\` device on macOS. The data partition is not part of the
+          image, so existing stored files are not overwritten. Do not run
+          \`erase_flash\` unless you intend to erase all storage.
+
+          ## Application image
+
+          \`$(basename "$APP")\` is the application image for offset \`0x10000\`.
+
+          ## Checksums
+
+          \`SHA256SUMS\` covers every binary in this artifact.
+          MD
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$OUT" && sha256sum ./*.bin > SHA256SUMS)
+          else
+            (cd "$OUT" && shasum -a 256 ./*.bin > SHA256SUMS)
+          fi
+
+          echo "name=${TARGET}-${SHA}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          ls -la "$OUT"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14

@@ -130,3 +130,7 @@ tests/host/sticky_display_test
 
 /tests/host/stream_test
 /qemu-storage/
+
+# Local firmware artifacts from CI or manual builds
+/artifact/
+/dist/
