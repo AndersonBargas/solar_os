@@ -138,3 +138,7 @@ tests/host/reticulum_service_test
 tests/host/lxmf_format_test
 tests/host/lxmf_stamp_test
 tests/host/lxmf_sync_test
+
+# Local firmware artifacts from CI or manual builds
+/artifact/
+/dist/
