@@ -138,3 +138,6 @@ tests/host/reticulum_service_test
 tests/host/lxmf_format_test
 tests/host/lxmf_stamp_test
 tests/host/lxmf_sync_test
+
+# SSH server e2e harness (tests/test_sshd_e2e.py)
+/tests/host/sshd_e2e_server

@@ -2251,3 +2251,26 @@ reticulum-test: reticulum_job_test $(if $(RETICULUM_MBEDTLS_DIR),reticulum_servi
 	$(if $(RETICULUM_MBEDTLS_DIR),./lxmf_sync_test)
 
 test: reticulum-test
+
+# End-to-end SSH server harness driven by tests/test_sshd_e2e.py. It is not
+# part of the default test set because it needs a real OpenSSH client.
+SSHD_MBEDTLS_DIR ?= $(firstword $(wildcard $(HOME)/.platformio/packages/framework-espidf/components/mbedtls/mbedtls) \
+    $(wildcard $(ROOT)/.platformio-core/packages/framework-espidf/components/mbedtls/mbedtls) \
+    $(wildcard $(ROOT)/.fakehome/.platformio/packages/framework-espidf/components/mbedtls/mbedtls))
+SSHD_MBEDTLS_LIB := $(SSHD_MBEDTLS_DIR)/library
+SSHD_MBEDTLS_SRCS := $(wildcard $(addprefix $(SSHD_MBEDTLS_LIB)/, \
+    aes.c asn1parse.c asn1write.c base64.c bignum.c bignum_core.c bignum_mod.c \
+    bignum_mod_raw.c block_cipher.c constant_time.c ecdh.c ecdsa.c ecp.c \
+    ecp_curves.c ecp_curves_new.c error.c md.c platform.c platform_util.c sha256.c))
+SSHD_E2E_SOURCES := sshd_e2e_server.c $(ROOT)/src/services/solar_os_sshd.c
+
+.PHONY: sshd-e2e-server
+sshd-e2e-server: sshd_e2e_server
+
+sshd_e2e_server: $(SSHD_E2E_SOURCES) sshd_mbedtls_config.h $(SSHD_MBEDTLS_SRCS) \
+        $(ROOT)/src/services/solar_os_sshd.h
+	@test -n "$(SSHD_MBEDTLS_DIR)" || { echo "set SSHD_MBEDTLS_DIR to an mbedTLS 3.x source tree"; exit 1; }
+	$(CC) $(filter-out -Werror,$(CFLAGS)) -Wno-unused-function -Wno-unused-parameter -Wno-sign-compare \
+		-DMBEDTLS_CONFIG_FILE='"sshd_mbedtls_config.h"' -I. -I"$(ROOT)/src/services" \
+		-I"$(SSHD_MBEDTLS_DIR)/include" \
+		$(SSHD_E2E_SOURCES) $(SSHD_MBEDTLS_SRCS) -o $@
