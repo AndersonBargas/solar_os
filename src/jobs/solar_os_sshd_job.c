@@ -661,6 +661,9 @@ static bool sshd_accept_one(bool busy)
     if (flags >= 0) {
         (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     }
+    const int no_delay = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
+                     &no_delay, sizeof(no_delay));
 
     portENTER_CRITICAL(&sshd_lock);
     sshd_job.client_fd = fd;

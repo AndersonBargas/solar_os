@@ -304,6 +304,28 @@ class SshdE2ETest(unittest.TestCase):
         self.assertIn(b"lots-done:100000", output)
         self.assertNotIn(b"Connection reset", stderr)
 
+    def test_many_small_writes_are_buffered(self):
+        _, port, _ = self.start_server()
+        command = self.ssh_command(
+            port,
+            extra=[
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                "PubkeyAuthentication=no",
+                "-o",
+                "PasswordAuthentication=no",
+            ],
+        )
+        started = time.time()
+        result = self.run_ssh(command, b"burst 20000\rexit\r", timeout=60)
+        elapsed = time.time() - started
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        output = result.stdout
+        self.assertEqual(output.count(b"z"), 20000)
+        self.assertIn(b"burst-done:20000", output)
+        self.assertLess(elapsed, 20.0)
+
     def test_client_rekey_under_input_load(self):
         _, port, _ = self.start_server()
         command = self.ssh_command(

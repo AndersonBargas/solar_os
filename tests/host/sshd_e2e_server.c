@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -264,6 +265,22 @@ static void shell_loop(solar_os_sshd_t *server)
                 line_len = 0;
                 shell_prompt(server);
                 continue;
+            } else if (strncmp(line, "burst ", 6) == 0) {
+                const long total = atol(line + 6);
+                long sent = 0;
+                while (sent < total) {
+                    if (solar_os_sshd_write_channel(server,
+                                                    (const uint8_t *)"z",
+                                                    1,
+                                                    30000) != ESP_OK) {
+                        break;
+                    }
+                    sent++;
+                }
+                written = snprintf(out,
+                                   sizeof(out),
+                                   "\r\nburst-done:%ld\r\n",
+                                   sent);
             } else {
                 written = snprintf(out, sizeof(out), "echo:%s\r\n", line);
             }
@@ -375,6 +392,9 @@ int main(int argc, char **argv)
     if (flags >= 0) {
         (void)fcntl(client_fd, F_SETFL, flags | O_NONBLOCK);
     }
+    const int no_delay = 1;
+    (void)setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY,
+                     &no_delay, sizeof(no_delay));
     io.fd = client_fd;
     if (err == ESP_OK) {
         err = solar_os_sshd_handshake(server, 15000);

@@ -36,6 +36,7 @@
 #define SSHD_TX_QUEUE_CAP 32768U
 #define SSHD_TX_CONTROL_RESERVE 4096U
 #define SSHD_TX_DATA_LIMIT (SSHD_TX_QUEUE_CAP - SSHD_TX_CONTROL_RESERVE)
+#define SSHD_PENDING_CAP 8192U
 #define SSHD_INPUT_ADJUST_THRESHOLD 2048U
 #define SSHD_LOCAL_WINDOW 8192U
 #define SSHD_REMOTE_WINDOW_CAP 0x7FFFFFFFU
@@ -181,6 +182,8 @@ struct solar_os_sshd {
     bool tx_pumping;
     uint8_t payload[SOLAR_OS_SSHD_MAX_PACKET_LIMIT + 512U];
     uint8_t channel_payload[SSHD_CHANNEL_DATA_MAX + 16U];
+    uint8_t pending[SSHD_PENDING_CAP];
+    size_t pending_len;
 
     uint32_t local_channel;
     uint32_t remote_channel;
@@ -2455,6 +2458,87 @@ bool solar_os_sshd_is_disconnected(const solar_os_sshd_t *server)
     return server == NULL || server->disconnected || server->client_closed;
 }
 
+static esp_err_t sshd_send_channel_chunk(solar_os_sshd_t *server,
+                                         const uint8_t *data,
+                                         size_t chunk,
+                                         uint32_t timeout_ms)
+{
+    uint8_t *payload = server->channel_payload;
+    const size_t payload_len = 9U + chunk;
+    if (payload_len > sizeof(server->channel_payload) ||
+        payload_len > SSHD_TX_DATA_LIMIT) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    const esp_err_t space_err =
+        sshd_tx_ensure_space(server, payload_len + 128U, timeout_ms);
+    if (space_err != ESP_OK) {
+        return space_err;
+    }
+    payload[0] = SSHD_MSG_CHANNEL_DATA;
+    payload[1] = (uint8_t)(server->remote_channel >> 24);
+    payload[2] = (uint8_t)(server->remote_channel >> 16);
+    payload[3] = (uint8_t)(server->remote_channel >> 8);
+    payload[4] = (uint8_t)server->remote_channel;
+    payload[5] = (uint8_t)(chunk >> 24);
+    payload[6] = (uint8_t)(chunk >> 16);
+    payload[7] = (uint8_t)(chunk >> 8);
+    payload[8] = (uint8_t)chunk;
+    memcpy(payload + 9, data, chunk);
+    return sshd_send_packet(server, payload, payload_len);
+}
+
+/* Shell and TUI writers often emit one byte or one escape sequence at a time.
+ * Coalesce those writes so a full redraw does not become thousands of tiny
+ * encrypted SSH packets. */
+static esp_err_t sshd_flush_pending(solar_os_sshd_t *server, uint32_t timeout_ms)
+{
+    const uint32_t start = sshd_now_ms(server);
+    while (server->pending_len > 0) {
+        if (server->disconnected || server->client_closed) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        if (server->remote_window == 0) {
+            if (timeout_ms != UINT32_MAX &&
+                (uint32_t)(sshd_now_ms(server) - start) >= timeout_ms) {
+                return ESP_ERR_TIMEOUT;
+            }
+            const esp_err_t err = sshd_process_one(server, SSHD_IO_TIMEOUT_MS);
+            if (err == ESP_ERR_TIMEOUT) {
+                continue;
+            }
+            if (err != ESP_OK) {
+                return err;
+            }
+            continue;
+        }
+
+        size_t chunk = server->pending_len;
+        if (chunk > server->remote_window) {
+            chunk = server->remote_window;
+        }
+        if (chunk > server->remote_max_packet) {
+            chunk = server->remote_max_packet;
+        }
+        if (chunk > SSHD_CHANNEL_DATA_MAX) {
+            chunk = SSHD_CHANNEL_DATA_MAX;
+        }
+        if (chunk > SSHD_TX_DATA_LIMIT - 256U) {
+            chunk = SSHD_TX_DATA_LIMIT - 256U;
+        }
+        const esp_err_t err =
+            sshd_send_channel_chunk(server, server->pending, chunk, timeout_ms);
+        if (err != ESP_OK) {
+            return err;
+        }
+        memmove(server->pending,
+                server->pending + chunk,
+                server->pending_len - chunk);
+        server->pending_len -= chunk;
+        server->remote_window -= (uint32_t)chunk;
+    }
+    return ESP_OK;
+}
+
 esp_err_t solar_os_sshd_read_channel(solar_os_sshd_t *server,
                                      uint8_t *data,
                                      size_t len,
@@ -2470,6 +2554,10 @@ esp_err_t solar_os_sshd_read_channel(solar_os_sshd_t *server,
     }
     const uint32_t start = sshd_now_ms(server);
     for (;;) {
+        if (server->pending_len > 0) {
+            const uint32_t slice = timeout_ms < 100U ? timeout_ms : 100U;
+            (void)sshd_flush_pending(server, slice);
+        }
         (void)sshd_flush_tx(server);
         const size_t available = sshd_input_take(server, data, len);
         if (available > 0) {
@@ -2520,69 +2608,34 @@ esp_err_t solar_os_sshd_write_channel(solar_os_sshd_t *server,
         (data == NULL && len > 0) || !server->shell_requested) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (len == 0) {
+        return ESP_OK;
+    }
     const uint32_t start = sshd_now_ms(server);
-    size_t offset = 0;
-    while (offset < len) {
+    while (len > 0) {
         if (server->disconnected || server->client_closed) {
             return ESP_ERR_INVALID_STATE;
         }
-        if (server->remote_window == 0) {
-            if (timeout_ms != UINT32_MAX &&
-                (uint32_t)(sshd_now_ms(server) - start) >= timeout_ms) {
-                return ESP_ERR_TIMEOUT;
+        if (server->pending_len == SSHD_PENDING_CAP) {
+            uint32_t remaining = UINT32_MAX;
+            if (timeout_ms != UINT32_MAX) {
+                const uint32_t elapsed = sshd_now_ms(server) - start;
+                if (elapsed >= timeout_ms) {
+                    return ESP_ERR_TIMEOUT;
+                }
+                remaining = timeout_ms - elapsed;
             }
-            const esp_err_t err = sshd_process_one(server, SSHD_IO_TIMEOUT_MS);
-            if (err == ESP_ERR_TIMEOUT) {
-                continue;
-            }
+            const esp_err_t err = sshd_flush_pending(server, remaining);
             if (err != ESP_OK) {
                 return err;
             }
-            continue;
         }
-
-        size_t chunk = len - offset;
-        if (chunk > server->remote_window) {
-            chunk = server->remote_window;
-        }
-        if (chunk > server->remote_max_packet) {
-            chunk = server->remote_max_packet;
-        }
-        if (chunk > SSHD_CHANNEL_DATA_MAX) {
-            chunk = SSHD_CHANNEL_DATA_MAX;
-        }
-        if (chunk > SSHD_TX_DATA_LIMIT - 256U) {
-            chunk = SSHD_TX_DATA_LIMIT - 256U;
-        }
-
-        uint8_t *payload = server->channel_payload;
-        const size_t payload_len = 9U + chunk;
-        if (payload_len > sizeof(server->channel_payload) ||
-            payload_len > SSHD_TX_DATA_LIMIT) {
-            return ESP_ERR_INVALID_SIZE;
-        }
-        const esp_err_t space_err =
-            sshd_tx_ensure_space(server, payload_len + 128U, timeout_ms);
-        if (space_err != ESP_OK) {
-            return space_err;
-        }
-        payload[0] = SSHD_MSG_CHANNEL_DATA;
-        payload[1] = (uint8_t)(server->remote_channel >> 24);
-        payload[2] = (uint8_t)(server->remote_channel >> 16);
-        payload[3] = (uint8_t)(server->remote_channel >> 8);
-        payload[4] = (uint8_t)server->remote_channel;
-        payload[5] = (uint8_t)(chunk >> 24);
-        payload[6] = (uint8_t)(chunk >> 16);
-        payload[7] = (uint8_t)(chunk >> 8);
-        payload[8] = (uint8_t)chunk;
-        memcpy(payload + 9, data + offset, chunk);
-
-        const esp_err_t err = sshd_send_packet(server, payload, payload_len);
-        if (err != ESP_OK) {
-            return err;
-        }
-        server->remote_window -= (uint32_t)chunk;
-        offset += chunk;
+        size_t space = SSHD_PENDING_CAP - server->pending_len;
+        size_t take = len < space ? len : space;
+        memcpy(server->pending + server->pending_len, data, take);
+        server->pending_len += take;
+        data += take;
+        len -= take;
     }
     return ESP_OK;
 }
@@ -2611,6 +2664,10 @@ esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms)
 {
     if (server == NULL || server->magic != SSHD_MAGIC) {
         return ESP_ERR_INVALID_ARG;
+    }
+    const esp_err_t pending_err = sshd_flush_pending(server, timeout_ms);
+    if (pending_err == ESP_FAIL || pending_err == ESP_ERR_INVALID_STATE) {
+        return pending_err;
     }
     const uint32_t start = sshd_now_ms(server);
     for (;;) {
@@ -2643,9 +2700,9 @@ void solar_os_sshd_shutdown(solar_os_sshd_t *server)
     if (server == NULL || server->magic != SSHD_MAGIC) {
         return;
     }
-    /* Settle a client-initiated rekey before announcing the end of the
-     * session; otherwise the client can be left waiting for our KEXINIT
-     * while the socket closes. */
+    /* Settle pending shell output and any client-initiated rekey before
+     * announcing the end of the session. */
+    (void)sshd_flush_pending(server, 1000);
     (void)solar_os_sshd_flush(server, 1000);
     (void)sshd_send_exit_status(server, 0);
     (void)sshd_send_channel_eof(server);
