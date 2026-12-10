@@ -2271,6 +2271,6 @@ sshd_e2e_server: $(SSHD_E2E_SOURCES) sshd_mbedtls_config.h $(SSHD_MBEDTLS_SRCS) 
         $(ROOT)/src/services/solar_os_sshd.h
 	@test -n "$(SSHD_MBEDTLS_DIR)" || { echo "set SSHD_MBEDTLS_DIR to an mbedTLS 3.x source tree"; exit 1; }
 	$(CC) $(filter-out -Werror,$(CFLAGS)) -Wno-unused-function -Wno-unused-parameter -Wno-sign-compare \
-		-DMBEDTLS_CONFIG_FILE='"sshd_mbedtls_config.h"' -I. -I"$(ROOT)/src/services" \
+		-DSSHD_TEST -DMBEDTLS_CONFIG_FILE='"sshd_mbedtls_config.h"' -I. -I"$(ROOT)/src/services" \
 		-I"$(SSHD_MBEDTLS_DIR)/include" \
 		$(SSHD_E2E_SOURCES) $(SSHD_MBEDTLS_SRCS) -o $@

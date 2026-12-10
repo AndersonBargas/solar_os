@@ -116,6 +116,19 @@ esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms);
 /* Best-effort EOF/CLOSE for the session channel and a disconnect notice. */
 void solar_os_sshd_shutdown(solar_os_sshd_t *server);
 
+#ifdef SSHD_TEST
+typedef struct {
+    uint32_t tx_seq;
+    size_t tx_len;
+    bool tx_active;
+    uint8_t tx_nonce[16];
+} solar_os_sshd_test_tx_state_t;
+
+void solar_os_sshd_test_tx_state(const solar_os_sshd_t *server,
+                                 solar_os_sshd_test_tx_state_t *state);
+void solar_os_sshd_test_saturate_tx(solar_os_sshd_t *server);
+#endif
+
 /* OpenSSH-style "SHA256:<base64>" host key fingerprint. */
 esp_err_t solar_os_sshd_fingerprint(const solar_os_sshd_t *server,
                                     char *buffer,

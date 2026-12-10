@@ -109,6 +109,8 @@ static esp_err_t test_read(void *user,
     return ESP_OK;
 }
 
+static bool block_writes;
+
 static esp_err_t test_write(void *user,
                             const uint8_t *data,
                             size_t len,
@@ -116,6 +118,9 @@ static esp_err_t test_write(void *user,
 {
     const sshd_test_io_t *io = (const sshd_test_io_t *)user;
     *written = 0;
+    if (block_writes) {
+        return ESP_ERR_TIMEOUT;
+    }
     const ssize_t sent = send(io->fd, data, len, 0);
     if (sent > 0) {
         *written = (size_t)sent;
@@ -260,6 +265,23 @@ static void shell_loop(solar_os_sshd_t *server)
                                    sizeof(out),
                                    "\r\nlots-done:%ld\r\n",
                                    sent);
+            } else if (strcmp(line, "saturate") == 0) {
+                block_writes = true;
+                solar_os_sshd_test_saturate_tx(server);
+                solar_os_sshd_test_tx_state_t before;
+                solar_os_sshd_test_tx_state_t after;
+                solar_os_sshd_test_tx_state(server, &before);
+                solar_os_sshd_shutdown(server);
+                solar_os_sshd_test_tx_state(server, &after);
+                printf("SATURATE seq_before=%u seq_after=%u nonce_changed=%d "
+                       "tx_before=%zu tx_after=%zu\n",
+                       before.tx_seq,
+                       after.tx_seq,
+                       memcmp(before.tx_nonce, after.tx_nonce, 16) != 0,
+                       before.tx_len,
+                       after.tx_len);
+                fflush(stdout);
+                return;
             } else if (strcmp(line, "sink") == 0) {
                 shell_sink(server);
                 line_len = 0;

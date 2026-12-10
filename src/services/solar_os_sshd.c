@@ -666,6 +666,16 @@ static esp_err_t sshd_send_packet_ex(solar_os_sshd_t *server,
         return ESP_ERR_INVALID_SIZE;
     }
 
+    /* Reserve transport space before touching the cipher state.  Encryption
+     * advances AES-CTR even if the packet is later dropped, so a full queue
+     * must fail here, before the first encrypted byte is produced. */
+    const size_t wire_len = total + (server->tx.active ? SSHD_MAC_LEN : 0U);
+    const esp_err_t space_err =
+        sshd_tx_ensure_space(server, wire_len, SSHD_IO_TIMEOUT_MS);
+    if (space_err != ESP_OK) {
+        return space_err;
+    }
+
     uint8_t *packet = server->tx_raw;
     packet[0] = (uint8_t)(packet_length >> 24);
     packet[1] = (uint8_t)(packet_length >> 16);
@@ -2741,6 +2751,31 @@ void solar_os_sshd_shutdown(solar_os_sshd_t *server)
     (void)solar_os_sshd_flush(server, 2000);
     server->disconnected = true;
 }
+
+#ifdef SSHD_TEST
+void solar_os_sshd_test_tx_state(const solar_os_sshd_t *server,
+                                 solar_os_sshd_test_tx_state_t *state)
+{
+    memset(state, 0, sizeof(*state));
+    if (server == NULL || server->magic != SSHD_MAGIC) {
+        return;
+    }
+    state->tx_seq = server->tx.seq;
+    state->tx_len = server->tx_len;
+    state->tx_active = server->tx.active;
+    memcpy(state->tx_nonce, server->tx.nonce, sizeof(state->tx_nonce));
+}
+
+void solar_os_sshd_test_saturate_tx(solar_os_sshd_t *server)
+{
+    if (server == NULL || server->magic != SSHD_MAGIC) {
+        return;
+    }
+    server->tx_head = 0;
+    server->tx_tail = 0;
+    server->tx_len = SSHD_TX_QUEUE_CAP;
+}
+#endif
 
 esp_err_t solar_os_sshd_fingerprint(const solar_os_sshd_t *server,
                                     char *buffer,

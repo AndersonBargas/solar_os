@@ -326,6 +326,45 @@ class SshdE2ETest(unittest.TestCase):
         self.assertIn(b"burst-done:20000", output)
         self.assertLess(elapsed, 20.0)
 
+    def test_saturated_tx_does_not_advance_cipher_state(self):
+        process, port, _ = self.start_server()
+        command = self.ssh_command(
+            port,
+            extra=[
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                "PubkeyAuthentication=no",
+                "-o",
+                "PasswordAuthentication=no",
+                "-o",
+                "KbdInteractiveAuthentication=no",
+            ],
+        )
+        try:
+            self.run_ssh(command, b"saturate\r", timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        output = process.stdout.read()
+        match = re.search(
+            r"SATURATE seq_before=(\d+) seq_after=(\d+) nonce_changed=(\d+) "
+            r"tx_before=(\d+) tx_after=(\d+)",
+            output,
+        )
+        self.assertIsNotNone(match, output)
+        seq_before, seq_after, nonce_changed, tx_before, tx_after = map(
+            int, match.groups()
+        )
+        self.assertEqual(seq_before, seq_after)
+        self.assertEqual(nonce_changed, 0, output)
+        self.assertEqual(tx_before, 32768)
+        self.assertEqual(tx_after, 32768)
+
     def test_client_rekey_under_input_load(self):
         _, port, _ = self.start_server()
         command = self.ssh_command(
