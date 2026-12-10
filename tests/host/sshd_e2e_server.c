@@ -75,6 +75,9 @@ static uint32_t test_now_ms(void *user)
                       (uint64_t)ts.tv_nsec / 1000000U);
 }
 
+static bool block_writes;
+static bool slow_reads;
+
 static esp_err_t test_read(void *user,
                            uint8_t *data,
                            size_t len,
@@ -83,6 +86,10 @@ static esp_err_t test_read(void *user,
 {
     sshd_test_io_t *io = (sshd_test_io_t *)user;
     *read_len = 0;
+    if (slow_reads) {
+        usleep((useconds_t)timeout_ms * 1000U);
+        return ESP_ERR_TIMEOUT;
+    }
     fd_set readfds;
     FD_ZERO(&readfds);
     FD_SET(io->fd, &readfds);
@@ -108,8 +115,6 @@ static esp_err_t test_read(void *user,
     *read_len = (size_t)got;
     return ESP_OK;
 }
-
-static bool block_writes;
 
 static esp_err_t test_write(void *user,
                             const uint8_t *data,
@@ -284,6 +289,17 @@ static void shell_loop(solar_os_sshd_t *server)
                        remaining_after_ok,
                        (int)overrun_err,
                        remaining_after_overrun);
+                fflush(stdout);
+                return;
+            } else if (strcmp(line, "timeout-test") == 0) {
+                block_writes = true;
+                slow_reads = true;
+                solar_os_sshd_test_saturate_tx(server);
+                solar_os_sshd_test_clear_rx(server);
+                const uint32_t started = test_now_ms(NULL);
+                const esp_err_t err = solar_os_sshd_flush(server, 30);
+                const uint32_t elapsed = test_now_ms(NULL) - started;
+                printf("TIMEOUT err=%d elapsed=%u\n", (int)err, elapsed);
                 fflush(stdout);
                 return;
             } else if (strcmp(line, "saturate") == 0) {

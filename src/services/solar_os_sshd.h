@@ -119,6 +119,7 @@ void solar_os_sshd_shutdown(solar_os_sshd_t *server);
 #ifdef SSHD_TEST
 bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
                                              uint32_t *limit);
+void solar_os_sshd_test_clear_rx(solar_os_sshd_t *server);
 void solar_os_sshd_test_set_local_window(solar_os_sshd_t *server,
                                          uint32_t remaining);
 uint32_t solar_os_sshd_test_local_window(const solar_os_sshd_t *server);

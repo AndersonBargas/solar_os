@@ -378,6 +378,38 @@ class SshdE2ETest(unittest.TestCase):
         self.assertNotEqual(overrun_err, 0)
         self.assertEqual(remaining_after_overrun, 1)
 
+    def test_flush_respects_the_caller_timeout(self):
+        process, port, _ = self.start_server()
+        command = self.ssh_command(
+            port,
+            extra=[
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                "PubkeyAuthentication=no",
+                "-o",
+                "PasswordAuthentication=no",
+                "-o",
+                "KbdInteractiveAuthentication=no",
+            ],
+        )
+        try:
+            self.run_ssh(command, b"timeout-test\r", timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        output = process.stdout.read()
+        match = re.search(r"TIMEOUT err=(-?\d+) elapsed=(\d+)", output)
+        self.assertIsNotNone(match, output)
+        err, elapsed = map(int, match.groups())
+        self.assertNotEqual(err, 0)
+        self.assertGreaterEqual(elapsed, 20)
+        self.assertLess(elapsed, 70, output)
+
     def test_saturated_tx_does_not_advance_cipher_state(self):
         process, port, _ = self.start_server()
         command = self.ssh_command(

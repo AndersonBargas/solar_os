@@ -557,15 +557,21 @@ static esp_err_t sshd_tx_ensure_space(solar_os_sshd_t *server,
         if (needed <= SSHD_TX_QUEUE_CAP - server->tx_len) {
             return ESP_OK;
         }
-        if (timeout_ms != UINT32_MAX &&
-            (uint32_t)(sshd_now_ms(server) - start) >= timeout_ms) {
-            return ESP_ERR_TIMEOUT;
+        uint32_t remaining = UINT32_MAX;
+        if (timeout_ms != UINT32_MAX) {
+            const uint32_t elapsed = sshd_now_ms(server) - start;
+            if (elapsed >= timeout_ms) {
+                return ESP_ERR_TIMEOUT;
+            }
+            remaining = timeout_ms - elapsed;
         }
         if (server->tx_pumping) {
             return ESP_ERR_TIMEOUT;
         }
+        const uint32_t slice = remaining < SSHD_IO_TIMEOUT_MS ?
+            remaining : SSHD_IO_TIMEOUT_MS;
         server->tx_pumping = true;
-        const esp_err_t err = sshd_process_one(server, SSHD_IO_TIMEOUT_MS);
+        const esp_err_t err = sshd_process_one(server, slice);
         server->tx_pumping = false;
         if (err == ESP_ERR_TIMEOUT) {
             continue;
@@ -2547,12 +2553,26 @@ static esp_err_t sshd_flush_pending(solar_os_sshd_t *server, uint32_t timeout_ms
         if (server->disconnected || server->client_closed) {
             return ESP_ERR_INVALID_STATE;
         }
-        if (server->remote_window == 0) {
-            if (timeout_ms != UINT32_MAX &&
-                (uint32_t)(sshd_now_ms(server) - start) >= timeout_ms) {
+
+        uint32_t remaining = UINT32_MAX;
+        if (timeout_ms == 0) {
+            /* Non-blocking flush: try what the transport accepts now. */
+            remaining = 0;
+        } else if (timeout_ms != UINT32_MAX) {
+            const uint32_t elapsed = sshd_now_ms(server) - start;
+            if (elapsed >= timeout_ms) {
                 return ESP_ERR_TIMEOUT;
             }
-            const esp_err_t err = sshd_process_one(server, SSHD_IO_TIMEOUT_MS);
+            remaining = timeout_ms - elapsed;
+        }
+
+        if (server->remote_window == 0) {
+            if (remaining == 0) {
+                return ESP_ERR_TIMEOUT;
+            }
+            const uint32_t slice = remaining < SSHD_IO_TIMEOUT_MS ?
+                remaining : SSHD_IO_TIMEOUT_MS;
+            const esp_err_t err = sshd_process_one(server, slice);
             if (err == ESP_ERR_TIMEOUT) {
                 continue;
             }
@@ -2576,7 +2596,7 @@ static esp_err_t sshd_flush_pending(solar_os_sshd_t *server, uint32_t timeout_ms
             chunk = SSHD_TX_DATA_LIMIT - 256U;
         }
         const esp_err_t err =
-            sshd_send_channel_chunk(server, server->pending, chunk, timeout_ms);
+            sshd_send_channel_chunk(server, server->pending, chunk, remaining);
         if (err != ESP_OK) {
             return err;
         }
@@ -2604,8 +2624,14 @@ esp_err_t solar_os_sshd_read_channel(solar_os_sshd_t *server,
     }
     const uint32_t start = sshd_now_ms(server);
     for (;;) {
+        const uint32_t elapsed = sshd_now_ms(server) - start;
+        uint32_t remaining = UINT32_MAX;
+        if (timeout_ms != UINT32_MAX) {
+            remaining = elapsed >= timeout_ms ? 0 : timeout_ms - elapsed;
+        }
+        const uint32_t slice = remaining < SSHD_IO_TIMEOUT_MS ?
+            remaining : SSHD_IO_TIMEOUT_MS;
         if (server->pending_len > 0) {
-            const uint32_t slice = timeout_ms < 100U ? timeout_ms : 100U;
             (void)sshd_flush_pending(server, slice);
         }
         (void)sshd_flush_tx(server);
@@ -2638,14 +2664,17 @@ esp_err_t solar_os_sshd_read_channel(solar_os_sshd_t *server,
         if (server->client_eof) {
             return ESP_ERR_INVALID_STATE;
         }
-        const uint32_t elapsed = sshd_now_ms(server) - start;
-        if (elapsed >= timeout_ms) {
+        const uint32_t waited = sshd_now_ms(server) - start;
+        if (timeout_ms != UINT32_MAX && waited >= timeout_ms) {
             return ESP_ERR_TIMEOUT;
         }
-        const uint32_t remaining = timeout_ms - elapsed;
-        const uint32_t slice = remaining < SSHD_IO_TIMEOUT_MS ?
-            remaining : SSHD_IO_TIMEOUT_MS;
-        const esp_err_t err = sshd_process_one(server, slice);
+        uint32_t left = UINT32_MAX;
+        if (timeout_ms != UINT32_MAX) {
+            left = timeout_ms - waited;
+        }
+        const uint32_t wait_slice = left < SSHD_IO_TIMEOUT_MS ?
+            left : SSHD_IO_TIMEOUT_MS;
+        const esp_err_t err = sshd_process_one(server, wait_slice);
         if (err == ESP_ERR_TIMEOUT) {
             continue;
         }
@@ -2752,16 +2781,22 @@ esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms)
         if (tx_err == ESP_FAIL) {
             return ESP_ERR_INVALID_STATE;
         }
-        if (timeout_ms != UINT32_MAX &&
-            (uint32_t)(sshd_now_ms(server) - start) >= timeout_ms) {
-            return ESP_ERR_TIMEOUT;
+        uint32_t remaining = UINT32_MAX;
+        if (timeout_ms != UINT32_MAX) {
+            const uint32_t elapsed = sshd_now_ms(server) - start;
+            if (elapsed >= timeout_ms) {
+                return ESP_ERR_TIMEOUT;
+            }
+            remaining = timeout_ms - elapsed;
         }
         if (server->tx_pumping) {
             return ESP_ERR_TIMEOUT;
         }
+        const uint32_t slice = remaining < SSHD_IO_TIMEOUT_MS ?
+            remaining : SSHD_IO_TIMEOUT_MS;
         server->tx_pumping = true;
         const esp_err_t recv_err =
-            sshd_process_one(server, SSHD_IO_TIMEOUT_MS);
+            sshd_process_one(server, slice);
         server->tx_pumping = false;
         if (recv_err != ESP_OK && recv_err != ESP_ERR_TIMEOUT) {
             return recv_err;
@@ -2790,6 +2825,14 @@ bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
                                              uint32_t *limit)
 {
     return sshd_channel_packet_limit(advertised, limit);
+}
+
+void solar_os_sshd_test_clear_rx(solar_os_sshd_t *server)
+{
+    if (server != NULL && server->magic == SSHD_MAGIC) {
+        server->rx_len = 0;
+        server->pending_len = 0;
+    }
 }
 
 void solar_os_sshd_test_set_local_window(solar_os_sshd_t *server,
