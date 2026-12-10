@@ -102,6 +102,11 @@ class SshdWiringTest(unittest.TestCase):
         )
         self.assertIn("SSHD_OPEN_RESOURCE_SHORTAGE", self.core)
 
+    def test_local_receive_window_is_tracked(self):
+        self.assertIn("local_window_remaining", self.core)
+        self.assertIn("channel receive window exceeded", self.core)
+        self.assertIn("server->local_window_remaining = SSHD_LOCAL_WINDOW", self.core)
+
     def test_end_to_end_test_is_available(self):
         self.assertTrue((ROOT / "tests/host/sshd_e2e_server.c").is_file())
         makefile = (ROOT / "tests/host/Makefile").read_text()

@@ -119,6 +119,12 @@ void solar_os_sshd_shutdown(solar_os_sshd_t *server);
 #ifdef SSHD_TEST
 bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
                                              uint32_t *limit);
+void solar_os_sshd_test_set_local_window(solar_os_sshd_t *server,
+                                         uint32_t remaining);
+uint32_t solar_os_sshd_test_local_window(const solar_os_sshd_t *server);
+esp_err_t solar_os_sshd_test_inject_channel_data(solar_os_sshd_t *server,
+                                                  const uint8_t *data,
+                                                  size_t len);
 typedef struct {
     uint32_t tx_seq;
     size_t tx_len;

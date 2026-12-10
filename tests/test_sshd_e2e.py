@@ -339,6 +339,45 @@ class SshdE2ETest(unittest.TestCase):
             result.stdout + result.stderr,
         )
 
+    def test_local_receive_window_rejects_overrun(self):
+        process, port, _ = self.start_server()
+        command = self.ssh_command(
+            port,
+            extra=[
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                "PubkeyAuthentication=no",
+                "-o",
+                "PasswordAuthentication=no",
+                "-o",
+                "KbdInteractiveAuthentication=no",
+            ],
+        )
+        try:
+            self.run_ssh(command, b"window-test\r", timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        output = process.stdout.read()
+        match = re.search(
+            r"WINDOW ok_err=(-?\d+) remaining_after_ok=(\d+) "
+            r"overrun_err=(-?\d+) remaining_after_overrun=(\d+)",
+            output,
+        )
+        self.assertIsNotNone(match, output)
+        ok_err, remaining_after_ok, overrun_err, remaining_after_overrun = map(
+            int, match.groups()
+        )
+        self.assertEqual(ok_err, 0)
+        self.assertEqual(remaining_after_ok, 1)
+        self.assertNotEqual(overrun_err, 0)
+        self.assertEqual(remaining_after_overrun, 1)
+
     def test_saturated_tx_does_not_advance_cipher_state(self):
         process, port, _ = self.start_server()
         command = self.ssh_command(

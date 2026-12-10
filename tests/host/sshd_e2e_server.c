@@ -265,6 +265,27 @@ static void shell_loop(solar_os_sshd_t *server)
                                    sizeof(out),
                                    "\r\nlots-done:%ld\r\n",
                                    sent);
+            } else if (strcmp(line, "window-test") == 0) {
+                const uint8_t one = 'A';
+                const uint8_t two[2] = {'B', 'C'};
+                solar_os_sshd_test_set_local_window(server, 2);
+                const esp_err_t ok_err =
+                    solar_os_sshd_test_inject_channel_data(server, &one, 1);
+                const uint32_t remaining_after_ok =
+                    solar_os_sshd_test_local_window(server);
+                solar_os_sshd_test_set_local_window(server, 1);
+                const esp_err_t overrun_err =
+                    solar_os_sshd_test_inject_channel_data(server, two, 2);
+                const uint32_t remaining_after_overrun =
+                    solar_os_sshd_test_local_window(server);
+                printf("WINDOW ok_err=%d remaining_after_ok=%u "
+                       "overrun_err=%d remaining_after_overrun=%u\n",
+                       (int)ok_err,
+                       remaining_after_ok,
+                       (int)overrun_err,
+                       remaining_after_overrun);
+                fflush(stdout);
+                return;
             } else if (strcmp(line, "saturate") == 0) {
                 block_writes = true;
                 solar_os_sshd_test_saturate_tx(server);

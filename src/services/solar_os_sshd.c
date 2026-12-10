@@ -194,6 +194,7 @@ struct solar_os_sshd {
     uint32_t remote_window;
     uint32_t remote_max_packet;
     uint32_t local_window_adjust;
+    uint32_t local_window_remaining;
 
     char terminal_type[SOLAR_OS_SSHD_TERMINAL_MAX];
     uint16_t cols;
@@ -1643,6 +1644,7 @@ static esp_err_t sshd_handle_channel_open(solar_os_sshd_t *server,
     server->remote_window = window;
     server->remote_max_packet = max_packet;
     server->local_window_adjust = 0;
+    server->local_window_remaining = SSHD_LOCAL_WINDOW;
 
     uint8_t reply[32];
     sshd_writer_t writer;
@@ -1806,6 +1808,13 @@ static esp_err_t sshd_handle_channel_data(solar_os_sshd_t *server,
     if (type == SSHD_MSG_CHANNEL_EXTENDED_DATA && data_type != 1U) {
         return ESP_OK;
     }
+    if (data_len > server->local_window_remaining) {
+        (void)sshd_send_disconnect(server,
+                                   SSHD_DISCONNECT_PROTOCOL_ERROR,
+                                   "channel receive window exceeded");
+        return ESP_FAIL;
+    }
+    server->local_window_remaining -= (uint32_t)data_len;
     if (data_len > UINT32_MAX - server->local_window_adjust) {
         return ESP_FAIL;
     }
@@ -2608,10 +2617,16 @@ esp_err_t solar_os_sshd_read_channel(solar_os_sshd_t *server,
                 server->local_window_adjust += (uint32_t)available;
             }
             if (server->local_window_adjust >= SSHD_INPUT_ADJUST_THRESHOLD) {
+                const uint32_t amount = server->local_window_adjust;
                 const esp_err_t adjust_err =
-                    sshd_send_window_adjust(server, server->local_window_adjust);
+                    sshd_send_window_adjust(server, amount);
                 if (adjust_err == ESP_OK) {
                     server->local_window_adjust = 0;
+                    if (amount > UINT32_MAX - server->local_window_remaining) {
+                        server->local_window_remaining = UINT32_MAX;
+                    } else {
+                        server->local_window_remaining += amount;
+                    }
                 }
             }
             *read_len = available;
@@ -2775,6 +2790,47 @@ bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
                                              uint32_t *limit)
 {
     return sshd_channel_packet_limit(advertised, limit);
+}
+
+void solar_os_sshd_test_set_local_window(solar_os_sshd_t *server,
+                                         uint32_t remaining)
+{
+    if (server != NULL && server->magic == SSHD_MAGIC) {
+        server->local_window_remaining = remaining;
+    }
+}
+
+uint32_t solar_os_sshd_test_local_window(const solar_os_sshd_t *server)
+{
+    return server != NULL && server->magic == SSHD_MAGIC ?
+        server->local_window_remaining : 0;
+}
+
+esp_err_t solar_os_sshd_test_inject_channel_data(solar_os_sshd_t *server,
+                                                  const uint8_t *data,
+                                                  size_t len)
+{
+    if (server == NULL || server->magic != SSHD_MAGIC ||
+        (data == NULL && len > 0) || len > 48U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t payload[64];
+    payload[0] = SSHD_MSG_CHANNEL_DATA;
+    payload[1] = (uint8_t)(server->local_channel >> 24);
+    payload[2] = (uint8_t)(server->local_channel >> 16);
+    payload[3] = (uint8_t)(server->local_channel >> 8);
+    payload[4] = (uint8_t)server->local_channel;
+    payload[5] = 0;
+    payload[6] = 0;
+    payload[7] = 0;
+    payload[8] = (uint8_t)len;
+    if (len > 0) {
+        memcpy(payload + 9, data, len);
+    }
+    return sshd_handle_channel_data(server,
+                                    SSHD_MSG_CHANNEL_DATA,
+                                    payload,
+                                    9U + len);
 }
 
 void solar_os_sshd_test_tx_state(const solar_os_sshd_t *server,
