@@ -655,6 +655,18 @@ static esp_err_t sshd_send_packet_ex(solar_os_sshd_t *server,
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* Reserve before computing padding or touching the cipher state: ensure
+     * may process a peer NEWKEYS and change the cipher block size and MAC.
+     * Use the largest padding (19) and always include a MAC; the actual
+     * packet is never larger than this bound. */
+    const size_t reserve_len =
+        5U + payload_len + 19U + SSHD_MAC_LEN;
+    const esp_err_t space_err =
+        sshd_tx_ensure_space(server, reserve_len, SSHD_IO_TIMEOUT_MS);
+    if (space_err != ESP_OK) {
+        return space_err;
+    }
+
     const size_t block_size = server->tx.active ? 16U : 8U;
     size_t padding = block_size - ((4U + 1U + payload_len) % block_size);
     if (padding < 4U) {
@@ -664,16 +676,6 @@ static esp_err_t sshd_send_packet_ex(solar_os_sshd_t *server,
     const size_t total = 4U + packet_length;
     if (packet_length > 0xFFFFFFFFU || total + SSHD_MAC_LEN > sizeof(server->tx_raw)) {
         return ESP_ERR_INVALID_SIZE;
-    }
-
-    /* Reserve transport space before touching the cipher state.  Encryption
-     * advances AES-CTR even if the packet is later dropped, so a full queue
-     * must fail here, before the first encrypted byte is produced. */
-    const size_t wire_len = total + (server->tx.active ? SSHD_MAC_LEN : 0U);
-    const esp_err_t space_err =
-        sshd_tx_ensure_space(server, wire_len, SSHD_IO_TIMEOUT_MS);
-    if (space_err != ESP_OK) {
-        return space_err;
     }
 
     uint8_t *packet = server->tx_raw;
