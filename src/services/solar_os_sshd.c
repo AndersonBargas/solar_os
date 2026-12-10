@@ -88,6 +88,7 @@ enum {
     SSHD_DISCONNECT_BY_APPLICATION = 11,
     SSHD_OPEN_ADMINISTRATIVELY_PROHIBITED = 1,
     SSHD_OPEN_UNKNOWN_CHANNEL_TYPE = 3,
+    SSHD_OPEN_RESOURCE_SHORTAGE = 4,
 };
 
 typedef enum {
@@ -1578,6 +1579,18 @@ static esp_err_t sshd_send_channel_open_failure(solar_os_sshd_t *server,
     return sshd_send_packet(server, payload, writer.length);
 }
 
+/* The channel-open maximum packet size is the peer's receive limit.  Never
+ * raise it: smaller values are valid and only 0 is unusable for data. */
+static bool sshd_channel_packet_limit(uint32_t advertised, uint32_t *limit)
+{
+    if (advertised == 0 || limit == NULL) {
+        return false;
+    }
+    *limit = advertised > SOLAR_OS_SSHD_MAX_PACKET_LIMIT ?
+        SOLAR_OS_SSHD_MAX_PACKET_LIMIT : advertised;
+    return true;
+}
+
 static esp_err_t sshd_handle_channel_open(solar_os_sshd_t *server,
                                           const uint8_t *payload,
                                           size_t payload_len)
@@ -1614,12 +1627,15 @@ static esp_err_t sshd_handle_channel_open(solar_os_sshd_t *server,
                                               SSHD_OPEN_UNKNOWN_CHANNEL_TYPE,
                                               "only session channels are supported");
     }
-    if (max_packet < 1024U) {
-        max_packet = 1024U;
+    uint32_t packet_limit = 0;
+    if (!sshd_channel_packet_limit(max_packet, &packet_limit)) {
+        return sshd_send_channel_open_failure(
+            server,
+            sender_channel,
+            SSHD_OPEN_RESOURCE_SHORTAGE,
+            "maximum packet size must be non-zero");
     }
-    if (max_packet > SOLAR_OS_SSHD_MAX_PACKET_LIMIT) {
-        max_packet = SOLAR_OS_SSHD_MAX_PACKET_LIMIT;
-    }
+    max_packet = packet_limit;
     server->channel_open = true;
     server->local_channel = 0;
     server->remote_channel = sender_channel;
@@ -2755,6 +2771,12 @@ void solar_os_sshd_shutdown(solar_os_sshd_t *server)
 }
 
 #ifdef SSHD_TEST
+bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
+                                             uint32_t *limit)
+{
+    return sshd_channel_packet_limit(advertised, limit);
+}
+
 void solar_os_sshd_test_tx_state(const solar_os_sshd_t *server,
                                  solar_os_sshd_test_tx_state_t *state)
 {

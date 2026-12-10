@@ -322,8 +322,40 @@ static void shell_loop(solar_os_sshd_t *server)
     }
 }
 
+#ifdef SSHD_TEST
+static int packet_limit_self_test(void)
+{
+    uint32_t limit = 0;
+    if (!solar_os_sshd_test_channel_packet_limit(1, &limit) || limit != 1) {
+        return 1;
+    }
+    if (!solar_os_sshd_test_channel_packet_limit(1023, &limit) ||
+        limit != 1023) {
+        return 2;
+    }
+    if (!solar_os_sshd_test_channel_packet_limit(1024, &limit) ||
+        limit != 1024) {
+        return 3;
+    }
+    if (!solar_os_sshd_test_channel_packet_limit(
+            SOLAR_OS_SSHD_MAX_PACKET_LIMIT + 1U, &limit) ||
+        limit != SOLAR_OS_SSHD_MAX_PACKET_LIMIT) {
+        return 4;
+    }
+    if (solar_os_sshd_test_channel_packet_limit(0, &limit)) {
+        return 5;
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#if defined(SSHD_TEST)
+    if (argc > 1 && strcmp(argv[1], "--packet-limit-test") == 0) {
+        return packet_limit_self_test();
+    }
+#endif
     const char *password = "";
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--password") == 0 && i + 1 < argc) {

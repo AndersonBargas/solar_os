@@ -94,6 +94,14 @@ class SshdWiringTest(unittest.TestCase):
         self.assertIn("hmac-sha2-256", self.core)
         self.assertIn("solar_os_sshd_flush", self.core)
 
+    def test_client_channel_packet_limit_is_never_raised(self):
+        self.assertNotIn("max_packet < 1024", self.core)
+        self.assertIn(
+            "sshd_channel_packet_limit(max_packet, &packet_limit)",
+            self.core,
+        )
+        self.assertIn("SSHD_OPEN_RESOURCE_SHORTAGE", self.core)
+
     def test_end_to_end_test_is_available(self):
         self.assertTrue((ROOT / "tests/host/sshd_e2e_server.c").is_file())
         makefile = (ROOT / "tests/host/Makefile").read_text()

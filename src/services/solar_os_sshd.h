@@ -117,6 +117,8 @@ esp_err_t solar_os_sshd_flush(solar_os_sshd_t *server, uint32_t timeout_ms);
 void solar_os_sshd_shutdown(solar_os_sshd_t *server);
 
 #ifdef SSHD_TEST
+bool solar_os_sshd_test_channel_packet_limit(uint32_t advertised,
+                                             uint32_t *limit);
 typedef struct {
     uint32_t tx_seq;
     size_t tx_len;

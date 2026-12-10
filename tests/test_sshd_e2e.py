@@ -326,6 +326,19 @@ class SshdE2ETest(unittest.TestCase):
         self.assertIn(b"burst-done:20000", output)
         self.assertLess(elapsed, 20.0)
 
+    def test_client_channel_packet_limit_is_honored(self):
+        result = subprocess.run(
+            [str(SERVER), "--packet-limit-test"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            result.stdout + result.stderr,
+        )
+
     def test_saturated_tx_does_not_advance_cipher_state(self):
         process, port, _ = self.start_server()
         command = self.ssh_command(
