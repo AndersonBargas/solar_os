@@ -83,7 +83,7 @@ solar workflow view <run-id> [--log]
 |---|---|---|
 | `--ref` | `beta` | branch/tag/commit to build |
 | `--environment`, `--env` | `seeed_reterminal_sticky` | PlatformIO environment |
-| `--workflow-ref` | `main` | ref that contains the workflow file |
+| `--workflow-ref` | `ci/workflows` | ref that contains the workflow file |
 | `--repo` | `$SOLAR_REPO` or `AndersonBargas/solar_os` | GitHub repository |
 | `--workflow` | `build-firmware.yml` | workflow file/ID |
 | `--catalog-url` | empty | custom module catalog base URL |
@@ -103,9 +103,9 @@ and `ota_public_key`. `--public-key` reads the PEM locally and sends it
 **base64-encoded on one line**; the private key never leaves the local machine.
 
 > The target workflow must declare `catalog_url` and `ota_public_key`. If it
-> does not, `gh workflow run` rejects the unknown inputs. The patch that adds
-> them lives in the `feat/solar` branch; it is not on `main` yet. Without that
-> patch, use only `--ref` and `--environment`.
+> does not, `gh workflow run` rejects the unknown inputs. The workflow on
+> `ci/workflows`, the fork's default branch, declares both; without that patch,
+> use only `--ref` and `--environment`.
 
 `--flash` implies `--watch`; if `--download` is empty it uses a temporary
 directory and removes it after flashing. The newest `*-full.bin` in the

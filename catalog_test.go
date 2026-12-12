@@ -131,7 +131,7 @@ func TestCatalogRejectsUnsafeHostVersion(t *testing.T) {
 
 func TestValidateRunOptionsRejectsNonHTTPCatalog(t *testing.T) {
 	err := validateRunOptions(&workflowRunOptions{
-		repo: "owner/repo", ref: "beta", environment: "target", workflowRef: "main",
+		repo: "owner/repo", ref: "beta", environment: "target", workflowRef: "ci/workflows",
 		catalogURL: "ftp://example.com/catalog",
 	})
 	if err == nil {

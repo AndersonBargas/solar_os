@@ -76,7 +76,7 @@ func workflowRun(ctx context.Context, args []string) error {
 	fs.StringVar(&opts.environment, "env", "seeed_reterminal_sticky", "alias for --environment")
 	fs.StringVar(&opts.catalogURL, "catalog-url", "", "custom module catalog base URL")
 	fs.StringVar(&opts.publicKey, "public-key", "", "PEM public key matching a custom catalog")
-	fs.StringVar(&opts.workflowRef, "workflow-ref", "main", "ref that contains the workflow file")
+	fs.StringVar(&opts.workflowRef, "workflow-ref", "ci/workflows", "ref that contains the workflow file")
 	fs.StringVar(&opts.repo, "repo", defaultRepo(), "GitHub repository (owner/name)")
 	fs.StringVar(&opts.workflow, "workflow", defaultWorkflow(), "workflow file name or ID")
 	fs.BoolVar(&opts.watch, "watch", false, "wait for the run to finish")
