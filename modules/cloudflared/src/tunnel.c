@@ -238,11 +238,23 @@ static void h2_closed_callback(void *user, int32_t stream_id)
     }
 }
 
+void tunnel_reset(tunnel *tunnel)
+{
+    if (!tunnel) return;
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->responses[i].body && tunnel->platform.free_response) {
+            tunnel->platform.free_response(tunnel->platform.user,
+                                           tunnel->responses[i].body);
+        }
+    }
+    memset(tunnel, 0, sizeof(*tunnel));
+}
+
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
                 const rpc_credentials *credentials)
 {
     if (!tunnel || !platform || !credentials) return -1;
-    memset(tunnel, 0, sizeof(*tunnel));
+    tunnel_reset(tunnel);
     tunnel->platform = *platform;
     tunnel->credentials = *credentials;
     util_random_bytes(tunnel->client_id, sizeof(tunnel->client_id));

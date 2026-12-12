@@ -51,6 +51,7 @@ typedef struct {
     tunnel_response_slot responses[H2_MAX_STREAMS];
 } tunnel;
 
+void tunnel_reset(tunnel *tunnel);
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
                 const rpc_credentials *credentials);
 int tunnel_run(tunnel *tunnel);

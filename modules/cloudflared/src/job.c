@@ -6,10 +6,12 @@
 
 #include "compat.h"
 #include "device.h"
+#include "solar_os_native_data_abi.h"
 #include "solar_os_native_diagnostics_abi.h"
 #include "solar_os_native_job_abi.h"
 #include "solar_os_native_jobs_abi.h"
 #include "solar_os_native_thread_abi.h"
+#include "solar_os_native_time_abi.h"
 #include "solar_os_native_memory_status_abi.h"
 #include "solar_os_native_service_abi.h"
 #include "util.h"
@@ -19,6 +21,7 @@ static cloudflared_services services;
 static tunnel *job_tunnel;
 static void *job_worker;
 static uint16_t job_port;
+static char job_token[256];
 static volatile bool job_running;
 static volatile bool job_done;
 static volatile bool job_cancel;
@@ -38,13 +41,19 @@ static void job_log(const char *text)
     }
 }
 
+static bool job_cancelled(void *user)
+{
+    (void)user;
+    return job_cancel;
+}
+
 static void worker_entry(void *argument)
 {
     (void)argument;
     char error[128];
     error[0] = 0;
-    const int result = cloudflared_device_run(job_tunnel, job_port, &services,
-                                              error, sizeof(error));
+    const int result = cloudflared_device_run(job_tunnel, job_port, job_token,
+                                              &services, error, sizeof(error));
     if (result != 0) {
         snprintf(job_error, sizeof(job_error), "%s",
                  error[0] ? error : "tunnel failed");
@@ -60,6 +69,11 @@ static int cloudflared_start(int argc, char **argv)
     const int port = atoi(argv[1]);
     if (port <= 0 || port > 65535) return -1;
     job_port = (uint16_t)port;
+    job_token[0] = 0;
+    if (argc >= 3 && argv[2] && argv[2][0]) {
+        if (strlen(argv[2]) >= sizeof(job_token)) return -1;
+        strcpy(job_token, argv[2]);
+    }
 
     memset(&services, 0, sizeof(services));
     services.net = service_lookup("net", sizeof(solar_os_native_net_api_v1_t));
@@ -70,6 +84,12 @@ static int cloudflared_start(int argc, char **argv)
     services.log = service_lookup("log",
         offsetof(solar_os_native_log_api_v1_t, text) +
             sizeof(((solar_os_native_log_api_v1_t *)0)->text));
+    services.files = service_lookup("storage.files",
+        offsetof(solar_os_native_files_api_v1_t, close) +
+            sizeof(((solar_os_native_files_api_v1_t *)0)->close));
+    services.time = service_lookup("time", sizeof(solar_os_native_time_api_v1_t));
+    services.cancelled = job_cancelled;
+    services.cancel_user = NULL;
     const solar_os_native_thread_api_v1_t *thread = service_lookup(
         "thread", sizeof(solar_os_native_thread_api_v1_t));
     const solar_os_native_libc_api_v1_t *libc = service_lookup(
@@ -81,8 +101,11 @@ static int cloudflared_start(int argc, char **argv)
         !services.net->receive || !services.net->channel_close ||
         !services.net->create || !services.net->cancel || !services.net->close ||
         !services.memory || !services.crypto || !services.crypto->random ||
+        !services.time || !services.time->sleep_ms ||
         !thread || !thread->worker_start || !thread->worker_join ||
-        !libc || !libc->format) {
+        !libc || !libc->format ||
+        (job_token[0] == '/' && (!services.files || !services.files->open ||
+                                 !services.files->read || !services.files->close))) {
         return -1;
     }
     cloudflared_set_libc(libc);
@@ -136,6 +159,7 @@ static void cloudflared_stop(void)
     }
     job_running = false;
     job_done = false;
+    job_token[0] = 0;
 }
 
 static bool cloudflared_tick(uint32_t now_ms)

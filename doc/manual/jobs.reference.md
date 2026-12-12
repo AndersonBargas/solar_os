@@ -461,13 +461,18 @@ Cloudflare quick tunnel that exposes one local HTTP port through a public
 ```text
 pkg install cloudflared
 job start cloudflared 8080
+job start cloudflared 8080 eyJhIjoi...<token>
+job start cloudflared 8080 /sd/cloudflared.token
 job status cloudflared
 job stop cloudflared
 ```
 
-The argument is the local TCP port; requests are proxied to
-`http://127.0.0.1:8080`. The job creates an anonymous quick tunnel at start and
-logs its public hostname through the system log. It requires Wi-Fi, PSRAM,
+The first argument is the local TCP port; requests are proxied to
+`http://127.0.0.1:8080`. With only the port, the job creates an anonymous quick
+tunnel and logs its public hostname. With a second argument, it uses a named
+tunnel: either the one-line base64 token from the Cloudflare dashboard or an
+absolute path to a file containing it. The inline form is visible in the shell
+history. The job retries a lost edge connection with exponential backoff. It requires Wi-Fi, PSRAM,
 firmware with the custom-CA TLS ABI, and the `net`, `thread`, `memory`,
 `crypto`, and `libc` services.
 

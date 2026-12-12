@@ -157,6 +157,40 @@ void util_random_bytes(uint8_t *out, size_t length)
 #endif
 }
 
+int util_parse_tunnel_token(const char *token, rpc_credentials *credentials)
+{
+    if (!token || !credentials) return -1;
+    uint8_t decoded[1024];
+    size_t length = 0;
+    if (util_base64_decode(token, strlen(token), decoded, sizeof(decoded) - 1U,
+                           &length, true) != 0 || length == 0U) {
+        return -1;
+    }
+    decoded[length] = 0;
+    char account[64];
+    char secret[128];
+    char id[64];
+    const int fields = util_json_string((const char *)decoded, "a", account,
+                                        sizeof(account)) == 0 &&
+                       util_json_string((const char *)decoded, "s", secret,
+                                        sizeof(secret)) == 0 &&
+                       util_json_string((const char *)decoded, "t", id,
+                                        sizeof(id)) == 0
+                           ? 0 : -1;
+    memset(decoded, 0, sizeof(decoded));
+    if (fields != 0) return -1;
+    if (util_uuid_parse(id, credentials->tunnel_id) != 0) return -1;
+    size_t secret_length = 0;
+    if (util_base64_decode(secret, strlen(secret), credentials->tunnel_secret,
+                           sizeof(credentials->tunnel_secret), &secret_length,
+                           false) != 0 || secret_length == 0U) {
+        return -1;
+    }
+    credentials->tunnel_secret_len = secret_length;
+    snprintf(credentials->account_tag, sizeof(credentials->account_tag), "%s", account);
+    return 0;
+}
+
 void util_hex(const uint8_t *data, size_t length, char *out, size_t capacity)
 {
     static const char digits[] = "0123456789abcdef";

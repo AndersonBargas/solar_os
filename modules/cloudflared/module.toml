@@ -15,6 +15,7 @@ required_services = [
     { name = "memory", abi = 1, minimum_struct_size = 64 },
     { name = "crypto", abi = 1, minimum_struct_size = 36 },
     { name = "libc", abi = 1, minimum_struct_size = 12 },
+    { name = "time", abi = 1, minimum_struct_size = 16 },
 ]
 artifact = "solaros_cloudflared.job.elf"
 

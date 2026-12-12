@@ -119,6 +119,88 @@ static int quick_tunnel(const cloudflared_services *services,
     return 0;
 }
 
+static int read_token_file(const cloudflared_services *services, const char *path,
+                           char *token, size_t capacity, char *error,
+                           size_t error_capacity)
+{
+    if (!services->files || !services->files->open || !services->files->read ||
+        !services->files->close) {
+        snprintf(error, error_capacity, "token storage service unavailable");
+        return -1;
+    }
+    solar_os_native_file_t *file = NULL;
+    uint32_t size = 0;
+    if (services->files->open(path, &file, &size) != SOLAR_OS_NATIVE_OK ||
+        !file || size == 0U || size + 1U > capacity) {
+        snprintf(error, error_capacity, "token file is missing or too large");
+        if (file) services->files->close(file);
+        return -1;
+    }
+    size_t read = 0;
+    const int result = services->files->read(file, token, size, &read);
+    services->files->close(file);
+    if (result != SOLAR_OS_NATIVE_OK || read == 0U) {
+        snprintf(error, error_capacity, "token file read failed");
+        return -1;
+    }
+    token[read] = 0;
+    while (read > 0U && (token[read - 1U] == '\n' || token[read - 1U] == '\r' ||
+                         token[read - 1U] == ' ' || token[read - 1U] == '\t')) {
+        token[--read] = 0;
+    }
+    return 0;
+}
+
+static int obtain_credentials(const cloudflared_services *services, const char *token_argument,
+                              rpc_credentials *credentials, char *hostname,
+                              size_t hostname_capacity, char *error,
+                              size_t error_capacity)
+{
+    if (!token_argument || !*token_argument) {
+        return quick_tunnel(services, credentials, hostname, hostname_capacity,
+                            error, error_capacity);
+    }
+    char token[512];
+    if (token_argument[0] == '/') {
+        if (read_token_file(services, token_argument, token, sizeof(token), error,
+                            error_capacity) != 0) {
+            return -1;
+        }
+    } else {
+        if (strlen(token_argument) + 1U > sizeof(token)) {
+            snprintf(error, error_capacity, "tunnel token is too long");
+            return -1;
+        }
+        strcpy(token, token_argument);
+        if (services->crypto && services->crypto->wipe) {
+            services->crypto->wipe((void *)token_argument, strlen(token_argument));
+        }
+    }
+    const int result = util_parse_tunnel_token(token, credentials);
+    if (services->crypto && services->crypto->wipe) {
+        services->crypto->wipe(token, sizeof(token));
+    }
+    if (result != 0) {
+        snprintf(error, error_capacity, "tunnel token fields are missing or invalid");
+        return -1;
+    }
+    hostname[0] = 0;
+    return 0;
+}
+
+static void device_sleep(const cloudflared_services *services, uint32_t milliseconds)
+{
+    if (!services->time || !services->time->sleep_ms) {
+        return;
+    }
+    while (milliseconds > 0U &&
+           !(services->cancelled && services->cancelled(services->cancel_user))) {
+        const uint32_t slice = milliseconds > 500U ? 500U : milliseconds;
+        services->time->sleep_ms(slice);
+        milliseconds -= slice;
+    }
+}
+
 static int device_read(void *user, void *buffer, size_t capacity)
 {
     device_context *context = user;
@@ -250,12 +332,12 @@ static int connect_edge(const cloudflared_services *services, uint32_t *channel,
     return -1;
 }
 
-int cloudflared_device_run(tunnel *tunnel, uint16_t port,
+int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argument,
                            const cloudflared_services *services,
                            char *error, size_t error_capacity)
 {
     if (!tunnel || !services || !services->net || !services->memory ||
-        !services->crypto || port == 0U) {
+        !services->crypto || !services->time || port == 0U) {
         snprintf(error, error_capacity, "service unavailable");
         return -1;
     }
@@ -263,13 +345,18 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port,
     memset(&credentials, 0, sizeof(credentials));
     char hostname[256];
     memset(hostname, 0, sizeof(hostname));
-    if (quick_tunnel(services, &credentials, hostname, sizeof(hostname),
-                     error, error_capacity) != 0) {
+    if (obtain_credentials(services, token_argument, &credentials, hostname,
+                           sizeof(hostname), error, error_capacity) != 0) {
         return -1;
     }
     char message[320];
-    snprintf(message, sizeof(message), "tunnel https://%s -> http://127.0.0.1:%u",
-             hostname, (unsigned)port);
+    if (hostname[0]) {
+        snprintf(message, sizeof(message), "tunnel https://%s -> http://127.0.0.1:%u",
+                 hostname, (unsigned)port);
+    } else {
+        snprintf(message, sizeof(message), "named tunnel -> http://127.0.0.1:%u",
+                 (unsigned)port);
+    }
     device_log(services, message);
 
     device_context context;
@@ -287,19 +374,31 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port,
     platform.log = device_tunnel_log;
     platform.stopped = NULL;
 
-    if (tunnel_init(tunnel, &platform, &credentials) != 0) {
-        snprintf(error, error_capacity, "tunnel init failed");
-        return -1;
+    uint32_t backoff_ms = 2000U;
+    int final_result = 0;
+    while (!(services->cancelled && services->cancelled(services->cancel_user))) {
+        if (tunnel_init(tunnel, &platform, &credentials) != 0) {
+            snprintf(error, error_capacity, "tunnel init failed");
+            final_result = -1;
+            break;
+        }
+        if (connect_edge(services, &context.tunnel_channel, error,
+                         error_capacity) != 0) {
+            if (services->cancelled && services->cancelled(services->cancel_user)) break;
+            device_log(services, error);
+            device_sleep(services, backoff_ms);
+            backoff_ms = backoff_ms < 30000U ? backoff_ms * 2U : 30000U;
+            continue;
+        }
+        (void)tunnel_run(tunnel);
+        services->net->channel_close(services->net_context, context.tunnel_channel);
+        context.tunnel_channel = 0;
+        if (services->cancelled && services->cancelled(services->cancel_user)) break;
+        if (tunnel->registered) backoff_ms = 2000U;
+        device_log(services, "tunnel disconnected; reconnecting");
+        device_sleep(services, backoff_ms);
+        backoff_ms = backoff_ms < 30000U ? backoff_ms * 2U : 30000U;
     }
-    if (connect_edge(services, &context.tunnel_channel, error, error_capacity) != 0) {
-        return -1;
-    }
-    const int result = tunnel_run(tunnel);
-    services->net->channel_close(services->net_context, context.tunnel_channel);
-    context.tunnel_channel = 0;
-    if (result != 0) {
-        snprintf(error, error_capacity, "tunnel loop failed");
-        return -1;
-    }
-    return 0;
+    tunnel_reset(tunnel);
+    return final_result;
 }
