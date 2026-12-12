@@ -55,7 +55,7 @@ The WebSocket test starts a local echo server and checks a `wss://` upgrade and
 two echoed messages through the edge.
 
 `scripts/package.sh` builds the ELF, lays it out as
-`jobs/cloudflared/<version>/<sha256>.elf`, and emits a catalog entry with the
+`job/cloudflared/<version>/<sha256>.elf`, and emits a catalog entry with the
 signed-catalog shape. Publishing still needs the OTA signing key and the
 `solar-os.eu/ota/modules` catalog update; the private key is not in this
 repository.
