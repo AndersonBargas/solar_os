@@ -72,6 +72,9 @@ typedef struct {
     h2_config config;
     h2_stream streams[H2_MAX_STREAMS];
     uint8_t input[H2_INBUF_SIZE];
+    uint8_t last_frame_type;
+    uint32_t last_frame_length;
+    int32_t last_frame_stream;
     size_t input_length;
     uint8_t header_block[H2_MAX_HEADER_BLOCK];
     size_t header_length;

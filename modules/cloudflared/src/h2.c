@@ -20,6 +20,7 @@
 #define FLAG_PADDED 0x8
 #define FLAG_PRIORITY 0x20
 
+#define SETTINGS_HEADER_TABLE_SIZE 0x1
 #define SETTINGS_MAX_CONCURRENT_STREAMS 0x3
 #define SETTINGS_INITIAL_WINDOW_SIZE 0x4
 #define SETTINGS_MAX_FRAME_SIZE 0x5
@@ -107,13 +108,15 @@ static int send_frame(h2_conn *connection, uint8_t type, uint8_t flags,
 
 static int send_settings(h2_conn *connection)
 {
-    uint8_t payload[18];
-    write_u16(payload, SETTINGS_MAX_CONCURRENT_STREAMS);
-    write_u32(payload + 2, 32);
-    write_u16(payload + 6, SETTINGS_INITIAL_WINDOW_SIZE);
-    write_u32(payload + 8, 1024U * 1024U);
-    write_u16(payload + 12, SETTINGS_MAX_FRAME_SIZE);
-    write_u32(payload + 14, H2_MAX_FRAME);
+    uint8_t payload[24];
+    write_u16(payload, SETTINGS_HEADER_TABLE_SIZE);
+    write_u32(payload + 2, 0);
+    write_u16(payload + 6, SETTINGS_MAX_CONCURRENT_STREAMS);
+    write_u32(payload + 8, 32);
+    write_u16(payload + 12, SETTINGS_INITIAL_WINDOW_SIZE);
+    write_u32(payload + 14, 1024U * 1024U);
+    write_u16(payload + 18, SETTINGS_MAX_FRAME_SIZE);
+    write_u32(payload + 20, H2_MAX_FRAME);
     connection->settings_sent = true;
     return send_frame(connection, FRAME_SETTINGS, 0, 0, payload, sizeof(payload));
 }
@@ -632,6 +635,9 @@ int h2_feed(h2_conn *connection, const uint8_t *data, size_t length)
         const uint8_t type = header[3];
         const uint8_t flags = header[4];
         const int32_t stream_id = (int32_t)(read_u32(header + 5) & 0x7fffffffU);
+        connection->last_frame_type = type;
+        connection->last_frame_length = frame_length;
+        connection->last_frame_stream = stream_id;
         if (process_frame(connection, type, flags, stream_id,
                           header + 9, frame_length) != 0) {
             return -1;
