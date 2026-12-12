@@ -67,6 +67,11 @@ CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
 
 ## Limits
 
+- Request bodies are buffered and limited to **14 KiB**; larger requests get
+  HTTP 413. This leaves headroom for the request line and headers in the 16 KiB
+  HTTP/1 request buffer.
+
+
 - HTTP and WebSocket. WebSocket upgrades are proxied full-duplex to the local
   origin after the `101` handshake.
 - HTTP request bodies are capped at 16 KiB and origin responses at 256 KiB;

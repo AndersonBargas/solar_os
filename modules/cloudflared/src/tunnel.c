@@ -5,6 +5,10 @@
 
 #include "util.h"
 
+/* Keep the forwarded request inside the 16 KiB HTTP/1 buffer, leaving room
+ * for the request line and the filtered headers. */
+#define TUNNEL_MAX_FORWARD_BODY (14U * 1024U)
+
 static const char *const k_meta = "{\"src\":\"origin\"}";
 
 void tunnel_log(tunnel *tunnel, const char *message)
@@ -186,7 +190,7 @@ static void h2_request_callback(void *user, int32_t stream_id, const h2_request 
     snprintf(detail, sizeof(detail), "request %s %s", request->method, request->path);
     tunnel_log(tunnel, detail);
 
-    if (request->body_overflow) {
+    if (request->body_overflow || body_length > TUNNEL_MAX_FORWARD_BODY) {
         const uint8_t *text = (const uint8_t *)"request body too large\n";
         const h2_header headers[] = {{"content-type", "text/plain"}};
         (void)h2_submit_response(&tunnel->h2, stream_id, 413, headers, 1,
