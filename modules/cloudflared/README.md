@@ -74,7 +74,7 @@ CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
 
 - HTTP and WebSocket. WebSocket upgrades are proxied full-duplex to the local
   origin after the `101` handshake.
-- HTTP request bodies are capped at 16 KiB and origin responses at 256 KiB;
+- Request bodies are capped at 14 KiB (413 above that); origin responses at 256 KiB.
   each WebSocket stream has an 8 KiB outbound queue.
 - A lost edge connection retries with exponential backoff (2 s to 30 s);
   quick tunnels can expire when the connector stays down for too long.
