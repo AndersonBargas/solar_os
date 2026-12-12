@@ -55,7 +55,7 @@ typedef struct {
     bool websocket_close_requested;
     bool websocket_close_sent;
     uint32_t send_window;
-    uint8_t ws_out[8192];
+    uint8_t ws_out[32768];
     size_t ws_out_length;
     size_t ws_out_offset;
     uint8_t body[H2_MAX_BODY];
