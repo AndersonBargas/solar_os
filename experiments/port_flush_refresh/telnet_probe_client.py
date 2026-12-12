@@ -36,14 +36,17 @@ class Metrics:
     connected: bool = False
     bytes_rx: int = 0
     bytes_tx: int = 0
-    da_requests: int = 0
-    dsr_requests: int = 0
+    da_received: int = 0
+    dsr_received: int = 0
     da_replies: int = 0
     dsr_replies: int = 0
     prompts: int = 0
     prompt_seen: bool = False
     command_sent: bool = False
     command_prompt_seen: bool = False
+    expectation: str = ""
+    success: bool = False
+    failures: list[str] = field(default_factory=list)
     telnet_will: int = 0
     telnet_do: int = 0
     ttype_sent: bool = False
@@ -51,6 +54,7 @@ class Metrics:
     elapsed_s: float = 0.0
     error: str = ""
     text: str = ""
+    raw_text: str = ""
     raw_hex: str = ""
     events: list[str] = field(default_factory=list)
 
@@ -67,6 +71,7 @@ class TelnetProbeClient:
         self.sb = False
         self.sb_opt: Optional[int] = None
         self.sb_data = bytearray()
+        self.raw = bytearray()
         self.data = bytearray()
         self.replied = set()
         self.start = time.monotonic()
@@ -164,8 +169,8 @@ class TelnetProbeClient:
             self.send(DSR_REPLY)
             self.m.dsr_replies += 1
             self.m.events.append("DSR reply")
-        self.m.da_requests = da
-        self.m.dsr_requests = dsr
+        self.m.da_received = da
+        self.m.dsr_received = dsr
 
     def prompt_count(self) -> int:
         return len(PROMPT_RE.findall(bytes(self.data)))
@@ -181,7 +186,7 @@ class TelnetProbeClient:
                 return False
             if chunk:
                 self.m.bytes_rx += len(chunk)
-                self.data.extend(chunk)
+                self.raw.extend(chunk)
                 self.feed(chunk)
                 self.answer_probes()
                 prompts = self.prompt_count()
@@ -206,7 +211,8 @@ class TelnetProbeClient:
             self.read_until(time.monotonic() + min(self.timeout, 3.0), 2)
         self.m.elapsed_s = round(time.monotonic() - self.start, 3)
         self.m.text = bytes(self.data).decode("utf-8", "replace")
-        self.m.raw_hex = bytes(self.data).hex()
+        self.m.raw_text = bytes(self.raw).decode("utf-8", "replace")
+        self.m.raw_hex = bytes(self.raw).hex()
         return self.m
 
     def close(self) -> None:
@@ -217,6 +223,45 @@ class TelnetProbeClient:
         self.sock.close()
 
 
+def expected_failures(metrics: Metrics, ttype: str, expect: str) -> list[str]:
+    failures: list[str] = []
+    if not metrics.connected:
+        failures.append("not connected")
+    if metrics.error:
+        failures.append(f"socket error: {metrics.error}")
+
+    if expect == "final":
+        if ttype in ("xterm", "ansi"):
+            if metrics.da_received < 1:
+                failures.append("DA request not received")
+            if metrics.da_replies < 1:
+                failures.append("DA reply not sent")
+            if metrics.dsr_received < 1:
+                failures.append("DSR request not received")
+            if metrics.dsr_replies < 1:
+                failures.append("DSR reply not sent")
+        elif ttype == "vt100":
+            if metrics.da_received != 0:
+                failures.append("DA unexpectedly received in vt100 mode")
+            if metrics.dsr_received < 1:
+                failures.append("DSR request not received")
+            if metrics.dsr_replies < 1:
+                failures.append("DSR reply not sent")
+        else:
+            if metrics.da_received or metrics.dsr_received:
+                failures.append("ANSI probes unexpectedly received in dumb mode")
+        if not metrics.prompt_seen:
+            failures.append("initial prompt not delivered")
+        if metrics.command_sent and not metrics.command_prompt_seen:
+            failures.append("prompt after command not delivered")
+    else:
+        if metrics.prompt_seen:
+            failures.append("old build unexpectedly delivered a prompt")
+        if metrics.da_received or metrics.dsr_received:
+            failures.append("old build unexpectedly delivered an ANSI request")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
@@ -224,6 +269,8 @@ def main() -> int:
     parser.add_argument("--ttype", default="xterm", choices=("xterm", "vt100", "dumb", "ansi"))
     parser.add_argument("--command", default="help")
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--expect", choices=("final", "old"), default="final",
+                        help="expected observation: final functionality or old-bug reproduction")
     parser.add_argument("--timeout", type=float, default=8.0)
     parser.add_argument("--reconnect-delay", type=float, default=2.0)
     parser.add_argument("--json-out")
@@ -244,6 +291,9 @@ def main() -> int:
                 if not metrics.raw_hex and client.data:
                     metrics.raw_hex = bytes(client.data).hex()
                 client.close()
+        metrics.expectation = args.expect
+        metrics.failures = expected_failures(metrics, args.ttype, args.expect)
+        metrics.success = not metrics.failures
         results.append(metrics)
         transcript.append(metrics.text)
         print(json.dumps(metrics.__dict__, sort_keys=True, ensure_ascii=False))
@@ -256,7 +306,7 @@ def main() -> int:
     if args.transcript:
         with open(args.transcript, "w", encoding="utf-8") as handle:
             handle.write("\n\n".join(transcript))
-    return 0 if all(r.connected and not r.error for r in results) else 1
+    return 0 if all(r.success for r in results) else 1
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@
 #include <sys/select.h>
 #include <unistd.h>
 
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
@@ -511,6 +512,7 @@ static void telnetd_exp_set_send_timeout(int fd, uint32_t timeout_ms)
 static esp_err_t telnetd_exp_send_bytes(int fd,
                                         const uint8_t *data,
                                         size_t len,
+                                        uint32_t timeout_ms,
                                         size_t *sent_out)
 {
     size_t sent = 0;
@@ -521,8 +523,28 @@ static esp_err_t telnetd_exp_send_bytes(int fd,
         return ESP_ERR_INVALID_STATE;
     }
 
+    const int64_t deadline_us = timeout_ms > 0 ?
+        esp_timer_get_time() + ((int64_t)timeout_ms * 1000) : 0;
     while (sent < len) {
-        const ssize_t result = send(fd, data + sent, len - sent, 0);
+        int flags = 0;
+        if (timeout_ms == 0) {
+            flags = MSG_DONTWAIT;
+        } else {
+            const int64_t remaining_us = deadline_us - esp_timer_get_time();
+            if (remaining_us <= 0) {
+                if (sent_out != NULL) {
+                    *sent_out = sent;
+                }
+                return ESP_ERR_TIMEOUT;
+            }
+            uint32_t wait_ms = (uint32_t)((remaining_us + 999) / 1000);
+            if (wait_ms == 0) {
+                wait_ms = 1;
+            }
+            telnetd_exp_set_send_timeout(fd, wait_ms);
+        }
+
+        const ssize_t result = send(fd, data + sent, len - sent, flags);
         if (result > 0) {
             sent += (size_t)result;
             continue;
@@ -586,8 +608,11 @@ static esp_err_t telnetd_port_flush(void *user, uint32_t timeout_ms)
     const int fd = telnetd_client_fd();
     esp_err_t err = ESP_ERR_INVALID_STATE;
     if (fd >= 0) {
-        telnetd_exp_set_send_timeout(fd, timeout_ms);
-        err = telnetd_exp_send_bytes(fd, telnetd_job.exp_send, queued, &sent);
+        err = telnetd_exp_send_bytes(fd,
+                                     telnetd_job.exp_send,
+                                     queued,
+                                     timeout_ms,
+                                     &sent);
     }
 
     portENTER_CRITICAL(&telnetd_exp_lock);
@@ -620,7 +645,8 @@ static esp_err_t telnetd_port_flush(void *user, uint32_t timeout_ms)
 
     SOLAR_OS_LOGI(TELNETD_EXP_TAG,
                   "flush=%" PRIu32 " queued=%u sent=%u tx=%" PRIu32
-                  " da=%" PRIu32 " dsr=%" PRIu32 " active=%" PRIu32
+                  " queued-da=%" PRIu32 " queued-dsr=%" PRIu32
+                  " active=%" PRIu32
                   " result=%s",
                   flush_number,
                   (unsigned)queued,
@@ -770,7 +796,7 @@ static esp_err_t telnetd_port_close(void *user)
                   " queued=%u writes=%" PRIu32 " flushes=%" PRIu32
                   " timeouts=%" PRIu32 " failures=%" PRIu32
                   " tx=%" PRIu32 " read-timeouts=%" PRIu32
-                  " da=%" PRIu32 " dsr=%" PRIu32,
+                  " queued-da=%" PRIu32 " queued-dsr=%" PRIu32,
                   close_calls,
                   active,
                   close_while_flush,
