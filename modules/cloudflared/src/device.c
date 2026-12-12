@@ -15,7 +15,6 @@ typedef struct {
     const cloudflared_services *services;
     uint16_t port;
     uint32_t tunnel_channel;
-    uint32_t origin_channel;
     tunnel *tunnel;
 } device_context;
 
@@ -320,9 +319,9 @@ static int origin_connect(void *user, const char *host, uint16_t port, uint32_t 
 {
     (void)host;
     device_context *context = user;
+    uint32_t channel = 0;
     int result = context->services->net->tcp_connect(
-        context->services->net_context, "127.0.0.1", port, 5000,
-        &context->origin_channel);
+        context->services->net_context, "127.0.0.1", port, 5000, &channel);
     if (result != SOLAR_OS_NATIVE_OK && context->services->log) {
         char address[46];
         if (context->services->net->resolve &&
@@ -332,21 +331,19 @@ static int origin_connect(void *user, const char *host, uint16_t port, uint32_t 
             snprintf(detail, sizeof(detail), "loopback failed; trying %s", address);
             device_log(context->services, detail);
             result = context->services->net->tcp_connect(
-                context->services->net_context, address, port, 5000,
-                &context->origin_channel);
+                context->services->net_context, address, port, 5000, &channel);
         }
     }
     if (result != SOLAR_OS_NATIVE_OK) return -1;
-    *handle = context->origin_channel;
+    *handle = channel;
     return 0;
 }
 
 static int origin_send(void *user, uint32_t handle, const void *data, size_t length)
 {
     device_context *context = user;
-    (void)handle;
     return context->services->net->send(context->services->net_context,
-                                        context->origin_channel,
+                                        handle,
                                         SOLAR_OS_NATIVE_NET_TCP,
                                         NULL, 0, data, length, false, 10000) ==
                    SOLAR_OS_NATIVE_OK
@@ -357,12 +354,11 @@ static int origin_send(void *user, uint32_t handle, const void *data, size_t len
 static int origin_receive(void *user, uint32_t handle, void *data, size_t capacity)
 {
     device_context *context = user;
-    (void)handle;
     if (capacity > 65536U) capacity = 65536U;
     solar_os_native_net_receive_v1_t received;
     memset(&received, 0, sizeof(received));
     const int result = context->services->net->receive(
-        context->services->net_context, context->origin_channel,
+        context->services->net_context, handle,
         SOLAR_OS_NATIVE_NET_TCP, data, capacity, 500, &received);
     if (result != SOLAR_OS_NATIVE_OK) return -1;
     if ((received.flags & (SOLAR_OS_NATIVE_NET_CLOSED | SOLAR_OS_NATIVE_NET_TIMED_OUT)) != 0U) return 0;
@@ -372,10 +368,7 @@ static int origin_receive(void *user, uint32_t handle, void *data, size_t capaci
 static void origin_close(void *user, uint32_t handle)
 {
     device_context *context = user;
-    (void)handle;
-    context->services->net->channel_close(context->services->net_context,
-                                          context->origin_channel);
-    context->origin_channel = 0;
+    context->services->net->channel_close(context->services->net_context, handle);
 }
 
 static void *origin_alloc(void *user, size_t size)
@@ -417,6 +410,79 @@ static void device_free_response(void *user, uint8_t *body)
 {
     device_context *context = user;
     context->services->memory->free(body);
+}
+
+static http1_io device_stream_io = {
+    .connect = origin_connect,
+    .send = origin_send,
+    .receive = origin_receive,
+    .close = origin_close,
+    .alloc = origin_alloc,
+    .free = origin_free,
+};
+
+static int device_origin_stream_open(void *user, const h2_request *request,
+                                     const uint8_t *body, size_t body_length,
+                                     tunnel_origin_response *response, void **handle)
+{
+    device_context *context = user;
+    device_stream_io.user = context;
+    http1_stream *stream = http1_stream_open(&device_stream_io, context->port,
+                                             request, body, body_length, response);
+    if (!stream) {
+        char detail[96];
+        snprintf(detail, sizeof(detail), "origin stream open failed: %s",
+                 http1_last_error());
+        device_log(context->services, detail);
+        return -1;
+    }
+    *handle = stream;
+    return 0;
+}
+
+static int device_origin_stream_open_upload(void *user, const h2_request *request,
+                                           void **handle)
+{
+    device_context *context = user;
+    device_stream_io.user = context;
+    http1_stream *stream = http1_stream_open_upload(&device_stream_io,
+                                                   context->port, request);
+    if (!stream) {
+        char detail[96];
+        snprintf(detail, sizeof(detail), "origin upload open failed: %s",
+                 http1_last_error());
+        device_log(context->services, detail);
+        return -1;
+    }
+    *handle = stream;
+    return 0;
+}
+
+static int device_origin_stream_write(void *user, void *handle,
+                                      const uint8_t *data, size_t length)
+{
+    (void)user;
+    return http1_stream_write((http1_stream *)handle, data, length);
+}
+
+static int device_origin_stream_finish(void *user, void *handle,
+                                       tunnel_origin_response *response)
+{
+    (void)user;
+    return http1_stream_finish((http1_stream *)handle, response);
+}
+
+static int device_origin_stream_read(void *user, void *handle, uint8_t *data,
+                                     size_t capacity, size_t *length, bool *done)
+{
+    (void)user;
+    return http1_stream_read((http1_stream *)handle, data, capacity, length, done);
+}
+
+static void device_origin_stream_close(void *user, void *handle)
+{
+    (void)user;
+    http1_stream_close((http1_stream *)handle);
 }
 
 static int connect_edge(const cloudflared_services *services, uint32_t *channel,
@@ -475,6 +541,12 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
     platform.write = device_write;
     platform.origin_request = device_origin;
     platform.free_response = device_free_response;
+    platform.origin_stream_open = device_origin_stream_open;
+    platform.origin_stream_read = device_origin_stream_read;
+    platform.origin_stream_close = device_origin_stream_close;
+    platform.origin_stream_open_upload = device_origin_stream_open_upload;
+    platform.origin_stream_write = device_origin_stream_write;
+    platform.origin_stream_finish = device_origin_stream_finish;
     platform.websocket_open = device_websocket_open;
     platform.websocket_send = device_websocket_send;
     platform.websocket_receive = device_websocket_receive;

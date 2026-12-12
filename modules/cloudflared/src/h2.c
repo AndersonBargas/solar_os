@@ -220,6 +220,47 @@ int h2_flush(h2_conn *connection)
         h2_stream *stream = &connection->streams[i];
         if (!stream->used || stream->control || stream->response_end_sent) continue;
         if (!stream->response_headers_sent) continue;
+        if (stream->response_streaming) {
+            uint32_t amount = sizeof(connection->response_chunk);
+            if (amount > connection->send_window) amount = connection->send_window;
+            if (amount > stream->send_window) amount = stream->send_window;
+            if (amount > connection->peer_max_frame) amount = connection->peer_max_frame;
+            if (amount == 0U) break;
+            uint8_t *buffer = connection->response_chunk;
+            size_t length = 0;
+            bool done = false;
+            if (stream->response_source(stream->response_source_user,
+                                        buffer, amount, &length, &done) != 0) {
+                close_stream(connection, stream);
+                break;
+            }
+            if (length > amount) return -1;
+            if (length > 0U) {
+                const uint8_t flags = done ? FLAG_END_STREAM : 0U;
+                if (send_frame(connection, FRAME_DATA, flags, stream->id,
+                               buffer, length) != 0) {
+                    return -1;
+                }
+                connection->send_window -= (uint32_t)length;
+                stream->send_window -= (uint32_t)length;
+                if (done) {
+                    stream->response_end_sent = true;
+                    close_stream(connection, stream);
+                    break;
+                }
+                continue;
+            }
+            if (done) {
+                if (send_frame(connection, FRAME_DATA, FLAG_END_STREAM,
+                               stream->id, NULL, 0) != 0) {
+                    return -1;
+                }
+                stream->response_end_sent = true;
+                close_stream(connection, stream);
+                break;
+            }
+            break;
+        }
         while (stream->response_offset < stream->response_length) {
             uint32_t amount = (uint32_t)(stream->response_length - stream->response_offset);
             if (amount > connection->send_window) amount = connection->send_window;
@@ -430,7 +471,14 @@ static int process_headers(h2_conn *connection, int32_t stream_id, bool end_stre
         }
         return 0;
     }
-    if (end_stream) deliver_request(connection, stream);
+    if (end_stream) {
+        deliver_request(connection, stream);
+    } else if (connection->config.on_request_start) {
+        stream->request_streaming = true;
+        h2_request request;
+        build_request(connection, stream, &request);
+        connection->config.on_request_start(connection->config.user, stream_id, &request);
+    }
     return 0;
 }
 
@@ -488,6 +536,19 @@ static int process_data(h2_conn *connection, int32_t stream_id, uint8_t flags,
             if (!stream->websocket_close_requested) {
                 stream->websocket_close_requested = true;
                 (void)h2_flush(connection);
+            }
+        }
+        return 0;
+    }
+    if (stream->request_streaming) {
+        if (data_length > 0U && connection->config.on_request_data) {
+            connection->config.on_request_data(connection->config.user, stream_id,
+                                               data, data_length);
+        }
+        if (flags & FLAG_END_STREAM) {
+            stream->request_complete = true;
+            if (connection->config.on_request_end) {
+                connection->config.on_request_end(connection->config.user, stream_id);
             }
         }
         return 0;
@@ -719,6 +780,25 @@ void h2_init(h2_conn *connection, const h2_config *config)
     connection->peer_max_frame = DEFAULT_MAX_FRAME;
     connection->control_stream = -1;
     hpack_context_init(&connection->hpack);
+}
+
+int h2_submit_response_stream(h2_conn *connection, int32_t stream_id, int status,
+                              const h2_header *headers, size_t header_count,
+                              h2_response_source source, void *user)
+{
+    h2_stream *stream = find_stream(connection, stream_id);
+    if (!stream || stream->control || stream->response_headers_sent || !source) return -1;
+    size_t block_length = 0;
+    if (encode_block(connection, status, headers, header_count, &block_length) != 0) return -1;
+    if (send_header_block(connection, stream_id, 0,
+                          connection->out_header, block_length) != 0) {
+        return -1;
+    }
+    stream->response_headers_sent = true;
+    stream->response_streaming = true;
+    stream->response_source = source;
+    stream->response_source_user = user;
+    return 0;
 }
 
 int h2_submit_websocket_response(h2_conn *connection, int32_t stream_id,

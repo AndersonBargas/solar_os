@@ -389,3 +389,525 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
     if (io->free) io->free(io->user, raw);
     return 0;
 }
+
+struct http1_stream {
+    const http1_io *io;
+    uint32_t handle;
+    bool chunked;
+    bool has_length;
+    bool no_body;
+    bool done;
+    bool request_open;
+    size_t remaining;
+    uint8_t in[2048];
+    size_t in_length;
+    size_t in_offset;
+    char header[8192];
+    size_t chunk_remaining;
+    uint8_t chunk_state;
+    size_t trailer_line;
+};
+
+static int stream_receive(http1_stream *stream, void *data, size_t capacity)
+{
+    if (capacity == 0U) return 0;
+    if (stream->in_offset < stream->in_length) {
+        size_t amount = stream->in_length - stream->in_offset;
+        if (amount > capacity) amount = capacity;
+        memcpy(data, stream->in + stream->in_offset, amount);
+        stream->in_offset += amount;
+        return (int)amount;
+    }
+    const int received = stream->io->receive(stream->io->user, stream->handle,
+                                             stream->in, sizeof(stream->in));
+    if (received <= 0) return received;
+    stream->in_length = (size_t)received;
+    stream->in_offset = 0;
+    size_t amount = stream->in_length;
+    if (amount > capacity) amount = capacity;
+    memcpy(data, stream->in, amount);
+    stream->in_offset = amount;
+    return (int)amount;
+}
+
+static int stream_byte(http1_stream *stream, uint8_t *value)
+{
+    const int result = stream_receive(stream, value, 1);
+    return result == 1 ? 0 : (result < 0 ? -1 : 1);
+}
+
+static int parse_stream_headers(http1_stream *stream, tunnel_origin_response *response)
+{
+    char *raw = stream->header;
+    char *header_end = strstr(raw, "\r\n\r\n");
+    if (!header_end) return -1;
+    const int status = parse_status(raw, (size_t)(header_end - raw) + 4U);
+    if (status < 100 || status > 599) return -1;
+    *header_end = 0;
+    const char *after = header_end + 4;
+    const size_t extra = strlen(after);
+    if (extra >= sizeof(stream->in)) return -1;
+    if (extra > 0U) memcpy(stream->in, after, extra);
+    stream->in_length = extra;
+    stream->in_offset = 0;
+
+    size_t content_length = 0;
+    bool has_content_length = false;
+    bool chunked = false;
+    size_t serialized_length = 0;
+    response->serialized_headers[0] = 0;
+    bool first = true;
+    char *line = strstr(raw, "\r\n");
+    if (!line) return -1;
+    line += 2;
+    while (*line) {
+        char *end = strstr(line, "\r\n");
+        const bool final_line = end == NULL;
+        if (final_line) end = line + strlen(line);
+        *end = 0;
+        if (strncasecmp(line, "Transfer-Encoding:", 18) == 0 &&
+            contains_case_insensitive(line + 18, "chunked")) {
+            chunked = true;
+        } else if (strncasecmp(line, "Content-Length:", 15) == 0) {
+            content_length = (size_t)strtoul(line + 15, NULL, 10);
+            has_content_length = true;
+        }
+        const char *colon = strchr(line, ':');
+        if (colon) {
+            *((char *)colon) = 0;
+            const char *name = line;
+            const char *value = colon + 1;
+            while (*value == ' ' || *value == '\t') value++;
+            if (append_serialized(response->serialized_headers, HTTP1_SERIALIZED_MAX,
+                                  &serialized_length, &first, name, value) != 0) {
+                return -1;
+            }
+        }
+        if (final_line) break;
+        line = end + 2;
+    }
+    response->status = status;
+    response->serialized_length = serialized_length;
+    response->body = NULL;
+    response->body_length = 0;
+    response->content_length[0] = 0;
+    if (has_content_length) {
+        snprintf(response->content_length, sizeof(response->content_length), "%zu",
+                 content_length);
+    }
+    stream->chunked = chunked;
+    stream->has_length = has_content_length;
+    stream->remaining = content_length;
+    stream->no_body = status == 204 || status == 304;
+    if (!stream->chunked && stream->has_length && stream->remaining == 0U) {
+        stream->done = true;
+    }
+    return 0;
+}
+
+static int read_stream_headers(http1_stream *stream)
+{
+    size_t length = 0;
+    while (length + 1U < sizeof(stream->header)) {
+        const int received = stream->io->receive(stream->io->user, stream->handle,
+                                                 stream->header + length, 1);
+        if (received < 0) return -1;
+        if (received == 0) {
+            if (length == 0U) return -1;
+            continue;
+        }
+        length++;
+        stream->header[length] = 0;
+        if (length >= 4U &&
+            memcmp(stream->header + length - 4U, "\r\n\r\n", 4) == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+http1_stream *http1_stream_open(const http1_io *io, uint16_t port,
+                                const h2_request *request,
+                                const uint8_t *body, size_t body_length,
+                                tunnel_origin_response *response)
+{
+    last_error = NULL;
+    if (!io || !io->connect || !io->send || !io->receive || !io->close ||
+        !io->alloc || !io->free || !request || !response) {
+        last_error = "io";
+        return NULL;
+    }
+    http1_stream *stream = io->alloc(io->user, sizeof(*stream));
+    if (!stream) {
+        last_error = "alloc";
+        return NULL;
+    }
+    memset(stream, 0, sizeof(*stream));
+    stream->io = io;
+
+    char *out = io->alloc(io->user, HTTP1_MAX_REQUEST);
+    if (!out) {
+        io->free(io->user, stream);
+        last_error = "alloc";
+        return NULL;
+    }
+    size_t length = 0;
+    out[0] = 0;
+    if (append(out, HTTP1_MAX_REQUEST, &length, request->method) != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, " ") != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, request->path) != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, " HTTP/1.1\r\n") != 0) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "request";
+        return NULL;
+    }
+    if (request->authority[0]) {
+        if (append(out, HTTP1_MAX_REQUEST, &length, "Host: ") != 0 ||
+            append(out, HTTP1_MAX_REQUEST, &length, request->authority) != 0 ||
+            append(out, HTTP1_MAX_REQUEST, &length, "\r\n") != 0) {
+            io->free(io->user, out);
+            io->free(io->user, stream);
+            last_error = "request";
+            return NULL;
+        }
+    }
+    const char *serialized = find_header(request, "cf-cloudflared-request-headers");
+    if (serialized) {
+        if (append_decoded_request_headers(out, HTTP1_MAX_REQUEST, &length, serialized) != 0) {
+            io->free(io->user, out);
+            io->free(io->user, stream);
+            last_error = "request";
+            return NULL;
+        }
+    } else {
+        for (size_t i = 0; i < request->headers->count; i++) {
+            const char *name = request->headers->fields[i].name;
+            if (name[0] == ':' || !forward_request_header(name)) continue;
+            if (append_header(out, HTTP1_MAX_REQUEST, &length, name,
+                              request->headers->fields[i].value) != 0) {
+                io->free(io->user, out);
+                io->free(io->user, stream);
+                last_error = "request";
+                return NULL;
+            }
+        }
+    }
+    if (body_length > 0U) {
+        char content_length[32];
+        const int written = snprintf(content_length, sizeof(content_length),
+                                     "Content-Length: %zu\r\n", body_length);
+        if (written <= 0 || append(out, HTTP1_MAX_REQUEST, &length, content_length) != 0) {
+            io->free(io->user, out);
+            io->free(io->user, stream);
+            last_error = "request";
+            return NULL;
+        }
+    }
+    if (append(out, HTTP1_MAX_REQUEST, &length, "Connection: close\r\n\r\n") != 0 ||
+        (body_length > 0U && length + body_length >= HTTP1_MAX_REQUEST)) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "request";
+        return NULL;
+    }
+    if (body_length > 0U) {
+        memcpy(out + length, body, body_length);
+        length += body_length;
+    }
+    if (io->connect(io->user, "127.0.0.1", port, &stream->handle) != 0) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "connect";
+        return NULL;
+    }
+    const int sent = io->send(io->user, stream->handle, out, length);
+    io->free(io->user, out);
+    if (sent != 0) {
+        io->close(io->user, stream->handle);
+        io->free(io->user, stream);
+        last_error = "send";
+        return NULL;
+    }
+    if (read_stream_headers(stream) != 0 ||
+        parse_stream_headers(stream, response) != 0) {
+        io->close(io->user, stream->handle);
+        io->free(io->user, stream);
+        last_error = "header";
+        return NULL;
+    }
+    if (strcmp(request->method, "HEAD") == 0) stream->no_body = true;
+    return stream;
+}
+
+static int read_chunk_size(http1_stream *stream)
+{
+    size_t value = 0;
+    bool digits = false;
+    for (;;) {
+        uint8_t byte = 0;
+        const int result = stream_byte(stream, &byte);
+        if (result < 0) return -1;
+        if (result > 0) return 0;
+        if (byte == '\r') {
+            uint8_t lf = 0;
+            if (stream_byte(stream, &lf) != 0 || lf != '\n') return -1;
+            break;
+        }
+        if (byte == ';') {
+            for (;;) {
+                const int skipped = stream_byte(stream, &byte);
+                if (skipped < 0) return -1;
+                if (skipped > 0) return 0;
+                if (byte == '\r') {
+                    uint8_t lf = 0;
+                    if (stream_byte(stream, &lf) != 0 || lf != '\n') return -1;
+                    break;
+                }
+            }
+            break;
+        }
+        int digit = -1;
+        if (byte >= '0' && byte <= '9') digit = byte - '0';
+        else if (byte >= 'a' && byte <= 'f') digit = byte - 'a' + 10;
+        else if (byte >= 'A' && byte <= 'F') digit = byte - 'A' + 10;
+        if (digit < 0) return -1;
+        value = value * 16U + (size_t)digit;
+        digits = true;
+    }
+    if (!digits || value > (1U << 30)) return -1;
+    stream->chunk_remaining = value;
+    stream->chunk_state = value == 0U ? 3U : 1U;
+    return value == 0U ? 2 : 1;
+}
+
+int http1_stream_read(http1_stream *stream, void *data, size_t capacity,
+                      size_t *length, bool *done)
+{
+    if (!stream || !length || !done) return -1;
+    *length = 0;
+    *done = stream->done;
+    if (stream->done || capacity == 0U) return 0;
+    if (stream->no_body) {
+        stream->done = true;
+        *done = true;
+        return 0;
+    }
+    if (!stream->chunked && stream->has_length) {
+        size_t want = stream->remaining;
+        if (want > capacity) want = capacity;
+        if (want == 0U) {
+            stream->done = true;
+            *done = true;
+            return 0;
+        }
+        const int got = stream_receive(stream, data, want);
+        if (got < 0) return -1;
+        if (got == 0) return 0;
+        stream->remaining -= (size_t)got;
+        *length = (size_t)got;
+        if (stream->remaining == 0U) {
+            stream->done = true;
+            *done = true;
+        }
+        return 0;
+    }
+    if (!stream->chunked) {
+        const int got = stream_receive(stream, data, capacity);
+        if (got < 0) return -1;
+        if (got == 0) {
+            stream->done = true;
+            *done = true;
+            return 0;
+        }
+        *length = (size_t)got;
+        return 0;
+    }
+    for (;;) {
+        if (stream->chunk_state == 0U) {
+            const int result = read_chunk_size(stream);
+            if (result < 0) return -1;
+            if (result == 0) return 0;
+            if (result == 2) {
+                stream->chunk_state = 3U;
+            }
+        }
+        if (stream->chunk_state == 1U) {
+            size_t want = stream->chunk_remaining;
+            if (want > capacity - *length) want = capacity - *length;
+            const int got = stream_receive(stream, (uint8_t *)data + *length, want);
+            if (got < 0) return -1;
+            if (got == 0) return 0;
+            *length += (size_t)got;
+            stream->chunk_remaining -= (size_t)got;
+            if (stream->chunk_remaining == 0U) stream->chunk_state = 2U;
+            if (*length == capacity) return 0;
+            continue;
+        }
+        if (stream->chunk_state == 2U) {
+            uint8_t cr = 0, lf = 0;
+            const int cr_result = stream_byte(stream, &cr);
+            if (cr_result < 0) return -1;
+            if (cr_result > 0) return 0;
+            const int lf_result = stream_byte(stream, &lf);
+            if (lf_result < 0) return -1;
+            if (lf_result > 0) return 0;
+            if (cr != '\r' || lf != '\n') return -1;
+            stream->chunk_state = 0U;
+            continue;
+        }
+        if (stream->chunk_state == 3U) {
+            uint8_t byte = 0;
+            const int result = stream_byte(stream, &byte);
+            if (result < 0) return -1;
+            if (result > 0) return 0;
+            if (byte == '\r') {
+                uint8_t lf = 0;
+                if (stream_byte(stream, &lf) != 0) return -1;
+                if (lf != '\n') return -1;
+                if (stream->trailer_line == 0U) {
+                    stream->done = true;
+                    *done = true;
+                    return 0;
+                }
+                stream->trailer_line = 0;
+            } else {
+                stream->trailer_line++;
+            }
+            continue;
+        }
+    }
+}
+
+void http1_stream_close(http1_stream *stream)
+{
+    if (!stream) return;
+    if (stream->io && stream->io->close && stream->handle) {
+        stream->io->close(stream->io->user, stream->handle);
+    }
+    if (stream->io && stream->io->free) stream->io->free(stream->io->user, stream);
+}
+
+http1_stream *http1_stream_open_upload(const http1_io *io, uint16_t port,
+                                       const h2_request *request)
+{
+    last_error = NULL;
+    if (!io || !io->connect || !io->send || !io->receive || !io->close ||
+        !io->alloc || !io->free || !request) {
+        last_error = "io";
+        return NULL;
+    }
+    http1_stream *stream = io->alloc(io->user, sizeof(*stream));
+    if (!stream) {
+        last_error = "alloc";
+        return NULL;
+    }
+    memset(stream, 0, sizeof(*stream));
+    stream->io = io;
+
+    char *out = io->alloc(io->user, HTTP1_MAX_REQUEST);
+    if (!out) {
+        io->free(io->user, stream);
+        last_error = "alloc";
+        return NULL;
+    }
+    size_t length = 0;
+    out[0] = 0;
+    if (append(out, HTTP1_MAX_REQUEST, &length, request->method) != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, " ") != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, request->path) != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, " HTTP/1.1\r\n") != 0) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "request";
+        return NULL;
+    }
+    if (request->authority[0]) {
+        if (append(out, HTTP1_MAX_REQUEST, &length, "Host: ") != 0 ||
+            append(out, HTTP1_MAX_REQUEST, &length, request->authority) != 0 ||
+            append(out, HTTP1_MAX_REQUEST, &length, "\r\n") != 0) {
+            io->free(io->user, out);
+            io->free(io->user, stream);
+            last_error = "request";
+            return NULL;
+        }
+    }
+    const char *serialized = find_header(request, "cf-cloudflared-request-headers");
+    if (serialized) {
+        if (append_decoded_request_headers(out, HTTP1_MAX_REQUEST, &length, serialized) != 0) {
+            io->free(io->user, out);
+            io->free(io->user, stream);
+            last_error = "request";
+            return NULL;
+        }
+    } else {
+        for (size_t i = 0; i < request->headers->count; i++) {
+            const char *name = request->headers->fields[i].name;
+            if (name[0] == ':' || !forward_request_header(name)) continue;
+            if (append_header(out, HTTP1_MAX_REQUEST, &length, name,
+                              request->headers->fields[i].value) != 0) {
+                io->free(io->user, out);
+                io->free(io->user, stream);
+                last_error = "request";
+                return NULL;
+            }
+        }
+    }
+    if (append(out, HTTP1_MAX_REQUEST, &length, "Transfer-Encoding: chunked\r\n") != 0 ||
+        append(out, HTTP1_MAX_REQUEST, &length, "Connection: close\r\n\r\n") != 0) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "request";
+        return NULL;
+    }
+    if (io->connect(io->user, "127.0.0.1", port, &stream->handle) != 0) {
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "connect";
+        return NULL;
+    }
+    if (io->send(io->user, stream->handle, out, length) != 0) {
+        io->close(io->user, stream->handle);
+        io->free(io->user, out);
+        io->free(io->user, stream);
+        last_error = "send";
+        return NULL;
+    }
+    io->free(io->user, out);
+    stream->request_open = true;
+    return stream;
+}
+
+int http1_stream_write(http1_stream *stream, const uint8_t *data, size_t length)
+{
+    if (!stream || !stream->request_open || !stream->io || !stream->io->send) return -1;
+    if (length == 0U) return 0;
+    char header[32];
+    const int header_length = snprintf(header, sizeof(header), "%zx\r\n", length);
+    if (header_length <= 0) return -1;
+    if (stream->io->send(stream->io->user, stream->handle, header,
+                         (size_t)header_length) != 0 ||
+        stream->io->send(stream->io->user, stream->handle, data, length) != 0 ||
+        stream->io->send(stream->io->user, stream->handle, "\r\n", 2) != 0) {
+        stream->request_open = false;
+        return -1;
+    }
+    return 0;
+}
+
+int http1_stream_finish(http1_stream *stream, tunnel_origin_response *response)
+{
+    if (!stream || !stream->request_open || !response) return -1;
+    static const char final_chunk[] = "0\r\n\r\n";
+    if (stream->io->send(stream->io->user, stream->handle, final_chunk,
+                         sizeof(final_chunk) - 1U) != 0) {
+        stream->request_open = false;
+        return -1;
+    }
+    stream->request_open = false;
+    if (read_stream_headers(stream) != 0 ||
+        parse_stream_headers(stream, response) != 0) {
+        return -1;
+    }
+    return 0;
+}

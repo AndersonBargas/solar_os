@@ -19,6 +19,11 @@ typedef struct {
     const char *value;
 } h2_header;
 
+/* Pulls the next response body bytes. Return 0 on success, -1 on failure.
+ * length may be 0 when no bytes are available yet; done ends the stream. */
+typedef int (*h2_response_source)(void *user, uint8_t *buffer, size_t capacity,
+                                  size_t *length, bool *done);
+
 typedef struct {
     const char *method;
     const char *path;
@@ -35,6 +40,13 @@ typedef struct {
     void (*log)(void *user, const char *message);
     void (*on_request)(void *user, int32_t stream_id, const h2_request *request,
                        const uint8_t *body, size_t body_length);
+    /* Streaming request path. start is called at HEADERS with no body; data
+     * follows each DATA frame; end closes the request. When start is absent the
+     * legacy buffered on_request path is used. */
+    void (*on_request_start)(void *user, int32_t stream_id, const h2_request *request);
+    void (*on_request_data)(void *user, int32_t stream_id, const uint8_t *data,
+                            size_t length);
+    void (*on_request_end)(void *user, int32_t stream_id);
     void (*on_control_start)(void *user, int32_t stream_id);
     void (*on_control_data)(void *user, const uint8_t *data, size_t length);
     void (*on_configuration)(void *user, int32_t stream_id,
@@ -50,6 +62,7 @@ typedef struct {
     bool used;
     bool control;
     bool request_complete;
+    bool request_streaming;
     bool body_overflow;
     bool response_headers_sent;
     bool response_end_sent;
@@ -66,6 +79,9 @@ typedef struct {
     const uint8_t *response;
     size_t response_length;
     size_t response_offset;
+    h2_response_source response_source;
+    void *response_source_user;
+    bool response_streaming;
 } h2_stream;
 
 typedef struct {
@@ -92,6 +108,7 @@ typedef struct {
     hpack_context hpack;
     hpack_list current_headers;
     uint8_t out_header[8192];
+    uint8_t response_chunk[H2_MAX_FRAME];
     bool stopping;
 } h2_conn;
 
@@ -103,6 +120,9 @@ int h2_feed(h2_conn *connection, const uint8_t *data, size_t length);
 int h2_submit_response(h2_conn *connection, int32_t stream_id, int status,
                        const h2_header *headers, size_t header_count,
                        const uint8_t *body, size_t body_length);
+int h2_submit_response_stream(h2_conn *connection, int32_t stream_id, int status,
+                              const h2_header *headers, size_t header_count,
+                              h2_response_source source, void *user);
 int h2_submit_control(h2_conn *connection, int32_t stream_id);
 int h2_send_control(h2_conn *connection, const uint8_t *data, size_t length);
 int h2_submit_websocket_response(h2_conn *connection, int32_t stream_id,

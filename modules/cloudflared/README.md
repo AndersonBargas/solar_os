@@ -67,16 +67,15 @@ CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
 
 ## Limits
 
-- Request bodies are buffered and limited to **14 KiB**; larger requests get
-  HTTP 413. This leaves headroom for the request line and headers in the 16 KiB
-  HTTP/1 request buffer.
-
-
-- HTTP and WebSocket. WebSocket upgrades are proxied full-duplex to the local
-  origin after the `101` handshake.
-- Request bodies are capped at 14 KiB (413 above that); origin responses at 256 KiB.
-  each WebSocket stream has an 8 KiB outbound queue.
+- HTTP request bodies and origin responses are streamed end to end when the
+  platform provides `origin_stream_*` callbacks. The device and host harness do;
+  bodies are not buffered in the tunnel.
+- WebSocket upgrades are proxied full-duplex to the local origin after the
+  `101` handshake; each WebSocket stream has an 8 KiB outbound queue.
 - A lost edge connection retries with exponential backoff (2 s to 30 s);
   quick tunnels can expire when the connector stays down for too long.
 - A quick tunnel is public while the job runs. Do not expose authenticated
   surfaces without an additional access layer.
+- The buffered compatibility path remains for platforms without streaming
+  callbacks: request bodies over 14 KiB get 413 and responses are limited to
+  256 KiB.

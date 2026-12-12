@@ -182,6 +182,146 @@ static void h2_log_callback(void *user, const char *message)
     tunnel_log(user, message);
 }
 
+static tunnel_stream_slot *find_stream_slot(tunnel *tunnel, int32_t stream_id)
+{
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->streams[i].active && tunnel->streams[i].stream_id == stream_id) {
+            return &tunnel->streams[i];
+        }
+    }
+    return NULL;
+}
+
+static void release_stream_slot(tunnel *tunnel, tunnel_stream_slot *slot)
+{
+    if (!slot || !slot->active) return;
+    if (tunnel->platform.origin_stream_close && slot->handle) {
+        tunnel->platform.origin_stream_close(tunnel->platform.user, slot->handle);
+    }
+    memset(slot, 0, sizeof(*slot));
+}
+
+static int origin_stream_source(void *user, uint8_t *buffer, size_t capacity,
+                                size_t *length, bool *done)
+{
+    tunnel_stream_slot *slot = user;
+    if (!slot || !slot->active || !slot->owner ||
+        !slot->owner->platform.origin_stream_read) {
+        return -1;
+    }
+    return slot->owner->platform.origin_stream_read(
+        slot->owner->platform.user, slot->handle, buffer, capacity, length, done);
+}
+
+static tunnel_stream_slot *find_free_stream_slot(tunnel *tunnel)
+{
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (!tunnel->streams[i].active) return &tunnel->streams[i];
+    }
+    return NULL;
+}
+
+static void submit_stream_response(tunnel *tunnel, tunnel_stream_slot *slot,
+                                   int32_t stream_id,
+                                   const tunnel_origin_response *response)
+{
+    h2_header headers[3];
+    size_t count = 0;
+    if (response->serialized_length > 0U) {
+        headers[count++] = (h2_header){
+            "cf-cloudflared-response-headers", response->serialized_headers};
+    }
+    headers[count++] = (h2_header){"cf-cloudflared-response-meta", k_meta};
+    if (response->content_length[0]) {
+        headers[count++] = (h2_header){"content-length", response->content_length};
+    }
+    if (h2_submit_response_stream(&tunnel->h2, stream_id, response->status,
+                                  headers, count, origin_stream_source, slot) != 0) {
+        release_stream_slot(tunnel, slot);
+        const uint8_t *text = (const uint8_t *)"origin response failed\n";
+        const h2_header simple[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 502, simple, 1,
+                                 text, strlen((const char *)text));
+    }
+}
+
+static void h2_request_start_callback(void *user, int32_t stream_id,
+                                      const h2_request *request)
+{
+    tunnel *tunnel = user;
+    char detail[160];
+    snprintf(detail, sizeof(detail), "request %s %s", request->method, request->path);
+    tunnel_log(tunnel, detail);
+    tunnel_stream_slot *slot = find_free_stream_slot(tunnel);
+    if (!slot) {
+        const uint8_t *text = (const uint8_t *)"too many concurrent responses\n";
+        const h2_header simple[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 503, simple, 1,
+                                 text, strlen((const char *)text));
+        return;
+    }
+    void *handle = NULL;
+    if (tunnel->platform.origin_stream_open_upload(tunnel->platform.user,
+                                                   request, &handle) != 0) {
+        tunnel_log(tunnel, "origin stream upload open failed");
+        const uint8_t *text = (const uint8_t *)"origin unavailable\n";
+        const h2_header simple[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 502, simple, 1,
+                                 text, strlen((const char *)text));
+        return;
+    }
+    slot->stream_id = stream_id;
+    slot->handle = handle;
+    slot->owner = tunnel;
+    slot->active = true;
+    slot->upload = true;
+}
+
+static void h2_request_data_callback(void *user, int32_t stream_id,
+                                     const uint8_t *data, size_t length)
+{
+    tunnel *tunnel = user;
+    tunnel_stream_slot *slot = find_stream_slot(tunnel, stream_id);
+    if (!slot || !slot->upload || slot->failed) return;
+    if (length > 0U &&
+        tunnel->platform.origin_stream_write(tunnel->platform.user, slot->handle,
+                                             data, length) != 0) {
+        slot->failed = true;
+        if (tunnel->platform.origin_stream_close && slot->handle) {
+            tunnel->platform.origin_stream_close(tunnel->platform.user, slot->handle);
+            slot->handle = NULL;
+        }
+    }
+}
+
+static void h2_request_end_callback(void *user, int32_t stream_id)
+{
+    tunnel *tunnel = user;
+    tunnel_stream_slot *slot = find_stream_slot(tunnel, stream_id);
+    if (!slot) return;
+    if (slot->failed) {
+        const uint8_t *text = (const uint8_t *)"origin upload failed\n";
+        const h2_header simple[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 502, simple, 1,
+                                 text, strlen((const char *)text));
+        release_stream_slot(tunnel, slot);
+        return;
+    }
+    tunnel_origin_response response;
+    memset(&response, 0, sizeof(response));
+    if (tunnel->platform.origin_stream_finish(tunnel->platform.user, slot->handle,
+                                              &response) != 0) {
+        const uint8_t *text = (const uint8_t *)"origin response failed\n";
+        const h2_header simple[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 502, simple, 1,
+                                 text, strlen((const char *)text));
+        release_stream_slot(tunnel, slot);
+        return;
+    }
+    slot->upload = false;
+    submit_stream_response(tunnel, slot, stream_id, &response);
+}
+
 static void h2_request_callback(void *user, int32_t stream_id, const h2_request *request,
                                 const uint8_t *body, size_t body_length)
 {
@@ -195,6 +335,43 @@ static void h2_request_callback(void *user, int32_t stream_id, const h2_request 
         const h2_header headers[] = {{"content-type", "text/plain"}};
         (void)h2_submit_response(&tunnel->h2, stream_id, 413, headers, 1,
                                  text, strlen((const char *)text));
+        return;
+    }
+
+    if (tunnel->platform.origin_stream_open) {
+        tunnel_origin_response stream_response;
+        memset(&stream_response, 0, sizeof(stream_response));
+        void *origin_handle = NULL;
+        if (tunnel->platform.origin_stream_open(tunnel->platform.user, request,
+                                                body, body_length,
+                                                &stream_response, &origin_handle) != 0) {
+            tunnel_log(tunnel, "origin stream open failed");
+            const uint8_t *text = (const uint8_t *)"origin unavailable\n";
+            const h2_header simple[] = {{"content-type", "text/plain"}};
+            (void)h2_submit_response(&tunnel->h2, stream_id, 502, simple, 1,
+                                     text, strlen((const char *)text));
+            return;
+        }
+        tunnel_stream_slot *slot = NULL;
+        for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+            if (!tunnel->streams[i].active) {
+                slot = &tunnel->streams[i];
+                break;
+            }
+        }
+        if (!slot) {
+            tunnel->platform.origin_stream_close(tunnel->platform.user, origin_handle);
+            const uint8_t *text = (const uint8_t *)"too many concurrent responses\n";
+            const h2_header simple[] = {{"content-type", "text/plain"}};
+            (void)h2_submit_response(&tunnel->h2, stream_id, 503, simple, 1,
+                                     text, strlen((const char *)text));
+            return;
+        }
+        slot->stream_id = stream_id;
+        slot->handle = origin_handle;
+        slot->owner = tunnel;
+        slot->active = true;
+        submit_stream_response(tunnel, slot, stream_id, &stream_response);
         return;
     }
 
@@ -361,6 +538,8 @@ static void h2_closed_callback(void *user, int32_t stream_id)
     tunnel *tunnel = user;
     tunnel_websocket_slot *websocket = find_websocket(tunnel, stream_id);
     if (websocket) release_websocket(tunnel, websocket);
+    tunnel_stream_slot *stream = find_stream_slot(tunnel, stream_id);
+    if (stream) release_stream_slot(tunnel, stream);
     for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
         if (tunnel->responses[i].stream_id == stream_id) {
             if (tunnel->responses[i].body && tunnel->platform.free_response) {
@@ -381,6 +560,9 @@ void tunnel_reset(tunnel *tunnel)
         if (tunnel->websockets[i].active) {
             release_websocket(tunnel, &tunnel->websockets[i]);
         }
+    }
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        release_stream_slot(tunnel, &tunnel->streams[i]);
     }
     for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
         if (tunnel->responses[i].body && tunnel->platform.free_response) {
@@ -428,6 +610,12 @@ int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
     config.write = tunnel_write_callback;
     config.log = h2_log_callback;
     config.on_request = h2_request_callback;
+    if (platform->origin_stream_open_upload && platform->origin_stream_write &&
+        platform->origin_stream_finish) {
+        config.on_request_start = h2_request_start_callback;
+        config.on_request_data = h2_request_data_callback;
+        config.on_request_end = h2_request_end_callback;
+    }
     config.on_control_start = h2_control_start_callback;
     config.on_control_data = h2_control_data_callback;
     config.on_configuration = h2_configuration_callback;

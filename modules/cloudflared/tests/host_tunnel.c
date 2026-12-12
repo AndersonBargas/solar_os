@@ -202,6 +202,56 @@ static int host_origin(void *user, const h2_request *request,
     return http1_fetch(&state->io, state->origin_port, request, body, body_length, response);
 }
 
+static int host_origin_stream_open(void *user, const h2_request *request,
+                                  const uint8_t *body, size_t body_length,
+                                  tunnel_origin_response *response, void **handle)
+{
+    host_state *state = user;
+    http1_stream *stream = http1_stream_open(&state->io, state->origin_port,
+                                             request, body, body_length, response);
+    if (!stream) return -1;
+    *handle = stream;
+    return 0;
+}
+
+static int host_origin_stream_open_upload(void *user, const h2_request *request,
+                                         void **handle)
+{
+    host_state *state = user;
+    http1_stream *stream = http1_stream_open_upload(&state->io, state->origin_port,
+                                                   request);
+    if (!stream) return -1;
+    *handle = stream;
+    return 0;
+}
+
+static int host_origin_stream_write(void *user, void *handle,
+                                    const uint8_t *data, size_t length)
+{
+    (void)user;
+    return http1_stream_write((http1_stream *)handle, data, length);
+}
+
+static int host_origin_stream_finish(void *user, void *handle,
+                                     tunnel_origin_response *response)
+{
+    (void)user;
+    return http1_stream_finish((http1_stream *)handle, response);
+}
+
+static int host_origin_stream_read(void *user, void *handle, uint8_t *data,
+                                   size_t capacity, size_t *length, bool *done)
+{
+    (void)user;
+    return http1_stream_read((http1_stream *)handle, data, capacity, length, done);
+}
+
+static void host_origin_stream_close(void *user, void *handle)
+{
+    (void)user;
+    http1_stream_close((http1_stream *)handle);
+}
+
 static void host_free_response(void *user, uint8_t *body)
 {
     (void)user;
@@ -267,6 +317,12 @@ int main(int argc, char **argv)
     platform.write = host_write;
     platform.origin_request = host_origin;
     platform.free_response = host_free_response;
+    platform.origin_stream_open = host_origin_stream_open;
+    platform.origin_stream_read = host_origin_stream_read;
+    platform.origin_stream_close = host_origin_stream_close;
+    platform.origin_stream_open_upload = host_origin_stream_open_upload;
+    platform.origin_stream_write = host_origin_stream_write;
+    platform.origin_stream_finish = host_origin_stream_finish;
     platform.websocket_open = host_websocket_open;
     platform.websocket_send = host_websocket_send;
     platform.websocket_receive = host_websocket_receive;
