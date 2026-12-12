@@ -46,9 +46,12 @@ class Metrics:
     command_prompt_seen: bool = False
     expectation: str = ""
     expected_profile: str = ""
+    expected_requested_profile: str = ""
     observed_profile: str = "ambiguous"
     server_profile: str = ""
+    server_requested_profile: str = ""
     profile_confirmed: bool = False
+    requested_profile_confirmed: bool = False
     success: bool = False
     failures: list[str] = field(default_factory=list)
     telnet_will: int = 0
@@ -249,44 +252,65 @@ def requested_profile(ttype: str) -> str:
     return "dumb"
 
 
-def infer_observed_profile(metrics: Metrics) -> str:
-    if metrics.da_received and metrics.dsr_received:
-        return "auto"
-    if not metrics.da_received and metrics.dsr_received:
+def expected_selected_profile(ttype: str, expect: str) -> str:
+    if ttype in ("xterm", "ansi"):
+        return "vt100" if expect == "final" else "dumb"
+    if ttype == "vt100":
         return "vt100"
-    if not metrics.da_received and not metrics.dsr_received and metrics.prompt_seen:
+    return "dumb"
+
+
+def infer_observed_profile(metrics: Metrics) -> str:
+    # DA and DSR can only be delivered when the selected profile is VT100.
+    if metrics.da_received or metrics.dsr_received:
+        return "vt100"
+    if metrics.prompt_seen:
         return "dumb"
     return "ambiguous"
 
 
 def expected_failures(metrics: Metrics, ttype: str, expect: str,
-                      server_profile: str = "") -> list[str]:
+                      server_profile: str = "",
+                      server_requested: str = "") -> list[str]:
     failures: list[str] = []
     if not metrics.connected:
         failures.append("not connected")
     if metrics.error:
         failures.append(f"socket error: {metrics.error}")
 
-    expected_profile = requested_profile(ttype)
+    expected_selected = expected_selected_profile(ttype, expect)
+    expected_requested = requested_profile(ttype)
     observed = infer_observed_profile(metrics)
-    metrics.expected_profile = expected_profile
+    metrics.expected_profile = expected_selected
+    metrics.expected_requested_profile = expected_requested
     metrics.observed_profile = observed
     metrics.server_profile = server_profile
+    metrics.server_requested_profile = server_requested
 
     if server_profile:
         metrics.profile_confirmed = server_profile != "unknown"
-        if metrics.profile_confirmed and server_profile != expected_profile:
+        if metrics.profile_confirmed and server_profile != expected_selected:
             failures.append(
-                f"server profile {server_profile} does not match requested {expected_profile}")
+                f"selected server profile {server_profile} does not match expected {expected_selected}")
         if not metrics.profile_confirmed:
             failures.append("server profile not confirmed")
     else:
         metrics.profile_confirmed = observed != "ambiguous"
-        if metrics.profile_confirmed and observed != expected_profile:
+        if metrics.profile_confirmed and observed != expected_selected:
             failures.append(
-                f"observed profile {observed} does not match requested {expected_profile}")
+                f"observed selected profile {observed} does not match expected {expected_selected}")
         if not metrics.profile_confirmed:
-            failures.append("server profile not confirmed; pass --server-profile from TELNET-EXP log")
+            failures.append("server profile not confirmed; pass --server-profile from TELNET-EXP terminal profile log")
+
+    if server_requested:
+        metrics.requested_profile_confirmed = server_requested != "unknown"
+        if metrics.requested_profile_confirmed and server_requested != expected_requested:
+            failures.append(
+                f"server requested profile {server_requested} does not match TTYPE expectation {expected_requested}")
+        if not metrics.requested_profile_confirmed:
+            failures.append("requested server profile not confirmed")
+    else:
+        metrics.requested_profile_confirmed = False
 
     if expect == "final":
         if ttype in ("xterm", "ansi"):
@@ -329,8 +353,10 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--expect", choices=("final", "old"), default="final",
                         help="expected observation: final functionality or old-bug reproduction")
-    parser.add_argument("--server-profile", choices=("auto", "vt100", "ansi", "dumb", "unknown"),
-                        default="", help="profile confirmed from the TELNET-EXP shell profile log")
+    parser.add_argument("--server-profile", choices=("vt100", "ansi", "dumb", "unknown"),
+                        default="", help="selected profile from the TELNET-EXP 'terminal profile' log")
+    parser.add_argument("--server-requested", choices=("auto", "vt100", "ansi", "dumb", "unknown"),
+                        default="", help="requested profile from the TELNET-EXP 'shell profile=N' log")
     parser.add_argument("--timeout", type=float, default=8.0)
     parser.add_argument("--reconnect-delay", type=float, default=2.0)
     parser.add_argument("--json-out")
@@ -353,7 +379,8 @@ def main() -> int:
                 client.close()
         metrics.expectation = args.expect
         metrics.failures = expected_failures(metrics, args.ttype, args.expect,
-                                             args.server_profile)
+                                             args.server_profile,
+                                             args.server_requested)
         metrics.success = not metrics.failures
         results.append(metrics)
         transcript.append(metrics.text)

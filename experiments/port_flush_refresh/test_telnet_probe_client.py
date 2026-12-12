@@ -114,13 +114,18 @@ class TelnetProbeClientTest(unittest.TestCase):
             prompt_seen=True, command_sent=True, command_prompt_seen=True)
         self.assertEqual(client_module.expected_failures(final, "xterm", "final"), [])
         old = client_module.Metrics(ttype="xterm", connected=True)
-        self.assertEqual(client_module.expected_failures(old, "xterm", "old", "auto"), [])
+        self.assertEqual(client_module.expected_failures(
+            old, "xterm", "old", "dumb", "auto"), [])
         self.assertIn("initial prompt not delivered",
-                      client_module.expected_failures(old, "xterm", "final", "auto"))
+                      client_module.expected_failures(old, "xterm", "final", "dumb", "auto"))
         self.assertTrue(any("server profile not confirmed" in f
                             for f in client_module.expected_failures(old, "xterm", "old")))
-        self.assertTrue(any("does not match requested" in f
-                            for f in client_module.expected_failures(old, "vt100", "old", "auto")))
+        self.assertTrue(any("does not match expected" in f
+                            for f in client_module.expected_failures(
+                                old, "vt100", "old", "dumb", "auto")))
+        self.assertTrue(any("requested profile" in f
+                            for f in client_module.expected_failures(
+                                old, "xterm", "old", "dumb", "vt100")))
 
 
 if __name__ == "__main__":
