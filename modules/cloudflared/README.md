@@ -35,6 +35,17 @@ The artifact is `solaros_cloudflared.job.elf`. The host-side protocol tests and
 the `scripts/minimal-e2e.sh` harness live in this directory; they are not part
 of the device ELF.
 
+`scripts/package.sh` builds the ELF, lays it out as
+`jobs/cloudflared/<version>/<sha256>.elf`, and emits a catalog entry with the
+signed-catalog shape. Publishing still needs the OTA signing key and the
+`solar-os.eu/ota/modules` catalog update; the private key is not in this
+repository.
+
+```sh
+CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
+  OUT=dist/cloudflared ./scripts/package.sh
+```
+
 ## Limits
 
 - HTTP only (no WebSocket upgrade).

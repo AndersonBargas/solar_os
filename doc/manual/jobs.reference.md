@@ -453,6 +453,29 @@ Notes:
 - The built-in server is a lightweight LAN gateway, not a hardened public chat
   service.
 
+## cloudflared
+
+Cloudflare quick tunnel that exposes one local HTTP port through a public
+`trycloudflare.com` hostname.
+
+```text
+pkg install cloudflared
+job start cloudflared 8080
+job status cloudflared
+job stop cloudflared
+```
+
+The argument is the local TCP port; requests are proxied to
+`http://127.0.0.1:8080`. The job creates an anonymous quick tunnel at start and
+logs its public hostname through the system log. It requires Wi-Fi, PSRAM,
+firmware with the custom-CA TLS ABI, and the `net`, `thread`, `memory`,
+`crypto`, and `libc` services.
+
+This is a public tunnel while it runs. It has no access policy of its own; do
+not expose an authenticated service without an additional access layer. Quick
+tunnels do not survive a reboot. HTTP only; request bodies are capped at 16 KiB
+and origin responses at 256 KiB.
+
 ## daq
 
 Data acquisition job. It captures scalar and event streams to timestamped CSV,
