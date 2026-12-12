@@ -288,7 +288,8 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
     line += 2;
     while (*line) {
         char *end = strstr(line, "\r\n");
-        if (!end) break;
+        const bool final_line = end == NULL;
+        if (final_line) end = line + strlen(line);
         *end = 0;
         if (strncasecmp(line, "Transfer-Encoding:", 18) == 0 &&
             contains_case_insensitive(line + 18, "chunked")) {
@@ -309,6 +310,7 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
                 return -1;
             }
         }
+        if (final_line) break;
         line = end + 2;
     }
     response->status = status;
