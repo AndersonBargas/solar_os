@@ -356,7 +356,7 @@ static int origin_receive(void *user, uint32_t handle, void *data, size_t capaci
     memset(&received, 0, sizeof(received));
     const int result = context->services->net->receive(
         context->services->net_context, context->origin_channel,
-        SOLAR_OS_NATIVE_NET_TCP, data, capacity, 10000, &received);
+        SOLAR_OS_NATIVE_NET_TCP, data, capacity, 2000, &received);
     if (result != SOLAR_OS_NATIVE_OK) return -1;
     if ((received.flags & (SOLAR_OS_NATIVE_NET_CLOSED | SOLAR_OS_NATIVE_NET_TIMED_OUT)) != 0U) return 0;
     return (int)received.bytes;
