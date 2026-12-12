@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Exercise SolarOS Telnetd with a truly buffered ANSI probe client.
+
+The client negotiates TTYPE/NAWS normally, answers DA (ESC[c) and DSR
+(ESC[6n) requests, sends a shell command, and optionally reconnects.
+
+Expected server-side experiment instrumentation is prefixed TELNET-EXP.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import socket
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+IAC = 255
+DONT, DO, WONT, WILL = 254, 253, 252, 251
+SB, SE = 250, 240
+OPT_ECHO, OPT_SGA, OPT_TTYPE, OPT_NAWS, OPT_LINEMODE = 1, 3, 24, 31, 34
+TTYPE_IS, TTYPE_SEND = 0, 1
+
+DA_REQUEST = b"\x1b[c"
+DSR_REQUEST = b"\x1b[6n"
+DA_REPLY = b"\x1b[?1;2c"
+DSR_REPLY = b"\x1b[24;80R"
+PROMPT_RE = re.compile(rb"[^\r\n]{0,80}:/[^\r\n]{0,80} ")
+
+
+@dataclass
+class Metrics:
+    run: int = 0
+    ttype: str = ""
+    connected: bool = False
+    bytes_rx: int = 0
+    bytes_tx: int = 0
+    da_requests: int = 0
+    dsr_requests: int = 0
+    da_replies: int = 0
+    dsr_replies: int = 0
+    prompts: int = 0
+    prompt_seen: bool = False
+    command_sent: bool = False
+    command_prompt_seen: bool = False
+    telnet_will: int = 0
+    telnet_do: int = 0
+    ttype_sent: bool = False
+    naws_sent: bool = False
+    elapsed_s: float = 0.0
+    error: str = ""
+    text: str = ""
+    raw_hex: str = ""
+    events: list[str] = field(default_factory=list)
+
+
+class TelnetProbeClient:
+    def __init__(self, host: str, port: int, ttype: str, timeout: float):
+        self.sock = socket.create_connection((host, port), timeout=5.0)
+        self.sock.settimeout(0.1)
+        self.ttype = ttype
+        self.timeout = timeout
+        self.m = Metrics(ttype=ttype)
+        self.iac = False
+        self.verb: Optional[int] = None
+        self.sb = False
+        self.sb_opt: Optional[int] = None
+        self.sb_data = bytearray()
+        self.data = bytearray()
+        self.replied = set()
+        self.start = time.monotonic()
+
+    def send(self, payload: bytes) -> None:
+        self.sock.sendall(payload)
+        self.m.bytes_tx += len(payload)
+
+    def send_cmd(self, verb: int, opt: int) -> None:
+        self.send(bytes((IAC, verb, opt)))
+
+    def send_sb(self, opt: int, payload: bytes) -> None:
+        self.send(bytes((IAC, SB, opt)) + payload + bytes((IAC, SE)))
+
+    def reply_negotiation(self, verb: int, opt: int) -> None:
+        key = (verb, opt)
+        if key in self.replied:
+            return
+        self.replied.add(key)
+        if verb == WILL:
+            self.m.telnet_will += 1
+            self.send_cmd(DO, opt)
+        elif verb == DO:
+            self.m.telnet_do += 1
+            self.send_cmd(WILL, opt)
+            if opt == OPT_TTYPE:
+                self.m.events.append("WILL TTYPE")
+            elif opt == OPT_NAWS:
+                # Deliberately advertise dimensions; the experiment must
+                # ignore NAWS and use the ANSI size response instead.
+                self.send_sb(OPT_NAWS, bytes((0, 120, 0, 40)))
+                self.m.naws_sent = True
+                self.m.events.append("NAWS 120x40")
+            elif opt == OPT_SGA:
+                self.m.events.append("WILL SGA")
+        elif verb == DONT:
+            self.send_cmd(WONT, opt)
+        elif verb == WONT:
+            self.send_cmd(DONT, opt)
+
+    def handle_sb(self) -> None:
+        if self.sb_opt == OPT_TTYPE and len(self.sb_data) >= 1 and self.sb_data[0] == TTYPE_SEND:
+            self.send_sb(OPT_TTYPE, bytes((TTYPE_IS,)) + self.ttype.encode("ascii", "replace"))
+            self.m.ttype_sent = True
+            self.m.events.append(f"TTYPE IS {self.ttype}")
+        self.sb_data.clear()
+
+    def feed(self, chunk: bytes) -> None:
+        for byte in chunk:
+            if self.sb:
+                if self.iac:
+                    self.iac = False
+                    if byte == SE:
+                        self.sb = False
+                        self.handle_sb()
+                    elif byte == IAC:
+                        self.sb_data.append(IAC)
+                    else:
+                        self.sb = False
+                elif byte == IAC:
+                    self.iac = True
+                elif self.sb_opt is None:
+                    self.sb_opt = byte
+                else:
+                    self.sb_data.append(byte)
+                continue
+            if self.iac:
+                self.iac = False
+                if byte == IAC:
+                    self.data.append(IAC)
+                elif byte in (WILL, WONT, DO, DONT):
+                    self.verb = byte
+                elif byte == SB:
+                    self.sb = True
+                    self.sb_opt = None
+                    self.sb_data.clear()
+                continue
+            if self.verb is not None:
+                self.reply_negotiation(self.verb, byte)
+                self.verb = None
+            elif byte == IAC:
+                self.iac = True
+            else:
+                self.data.append(byte)
+
+    def answer_probes(self) -> None:
+        current = bytes(self.data)
+        da = current.count(DA_REQUEST)
+        dsr = current.count(DSR_REQUEST)
+        while self.m.da_replies < da:
+            self.send(DA_REPLY)
+            self.m.da_replies += 1
+            self.m.events.append("DA reply")
+        while self.m.dsr_replies < dsr:
+            self.send(DSR_REPLY)
+            self.m.dsr_replies += 1
+            self.m.events.append("DSR reply")
+        self.m.da_requests = da
+        self.m.dsr_requests = dsr
+
+    def prompt_count(self) -> int:
+        return len(PROMPT_RE.findall(bytes(self.data)))
+
+    def read_until(self, deadline: float, prompt_target: Optional[int]) -> bool:
+        while time.monotonic() < deadline:
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                chunk = b""
+            except OSError as exc:
+                self.m.error = str(exc)
+                return False
+            if chunk:
+                self.m.bytes_rx += len(chunk)
+                self.data.extend(chunk)
+                self.feed(chunk)
+                self.answer_probes()
+                prompts = self.prompt_count()
+                if prompts > self.m.prompts:
+                    self.m.prompts = prompts
+                    self.m.prompt_seen = prompts >= 1
+                    self.m.command_prompt_seen = prompts >= 2
+                    self.m.events.append(f"prompt {prompts}")
+                if prompt_target is not None and prompts >= prompt_target:
+                    return True
+            else:
+                time.sleep(0.02)
+        return False
+
+    def run(self, command: Optional[str], run_number: int) -> Metrics:
+        self.m.run = run_number
+        self.m.connected = True
+        first_prompt = self.read_until(time.monotonic() + self.timeout, 1)
+        if first_prompt and command:
+            self.send(command.encode("utf-8") + b"\r\n")
+            self.m.command_sent = True
+            self.read_until(time.monotonic() + min(self.timeout, 3.0), 2)
+        self.m.elapsed_s = round(time.monotonic() - self.start, 3)
+        self.m.text = bytes(self.data).decode("utf-8", "replace")
+        self.m.raw_hex = bytes(self.data).hex()
+        return self.m
+
+    def close(self) -> None:
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=23)
+    parser.add_argument("--ttype", default="xterm", choices=("xterm", "vt100", "dumb", "ansi"))
+    parser.add_argument("--command", default="help")
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--timeout", type=float, default=8.0)
+    parser.add_argument("--reconnect-delay", type=float, default=2.0)
+    parser.add_argument("--json-out")
+    parser.add_argument("--transcript")
+    args = parser.parse_args()
+
+    results = []
+    transcript = []
+    for run in range(1, args.runs + 1):
+        client = None
+        try:
+            client = TelnetProbeClient(args.host, args.port, args.ttype, args.timeout)
+            metrics = client.run(args.command, run)
+        except Exception as exc:  # noqa: BLE001 - diagnostic harness
+            metrics = Metrics(run=run, ttype=args.ttype, error=str(exc))
+        finally:
+            if client is not None:
+                if not metrics.raw_hex and client.data:
+                    metrics.raw_hex = bytes(client.data).hex()
+                client.close()
+        results.append(metrics)
+        transcript.append(metrics.text)
+        print(json.dumps(metrics.__dict__, sort_keys=True, ensure_ascii=False))
+        if run < args.runs:
+            time.sleep(args.reconnect_delay)
+
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as handle:
+            json.dump([m.__dict__ for m in results], handle, indent=2, sort_keys=True)
+    if args.transcript:
+        with open(args.transcript, "w", encoding="utf-8") as handle:
+            handle.write("\n\n".join(transcript))
+    return 0 if all(r.connected and not r.error for r in results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
