@@ -45,6 +45,10 @@ class Metrics:
     command_sent: bool = False
     command_prompt_seen: bool = False
     expectation: str = ""
+    expected_profile: str = ""
+    observed_profile: str = "ambiguous"
+    server_profile: str = ""
+    profile_confirmed: bool = False
     success: bool = False
     failures: list[str] = field(default_factory=list)
     telnet_will: int = 0
@@ -62,6 +66,10 @@ class Metrics:
 class TelnetProbeClient:
     def __init__(self, host: str, port: int, ttype: str, timeout: float):
         self.sock = socket.create_connection((host, port), timeout=5.0)
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         self.sock.settimeout(0.1)
         self.ttype = ttype
         self.timeout = timeout
@@ -75,6 +83,16 @@ class TelnetProbeClient:
         self.data = bytearray()
         self.replied = set()
         self.start = time.monotonic()
+        self.announce_ttype_early()
+
+    def announce_ttype_early(self) -> None:
+        # SolarOS Telnetd selects the shell profile after a 200 ms prime
+        # window.  Announce and provide TTYPE immediately so the value is
+        # already parsed before that selection, independent of TCP Nagle.
+        self.send(bytes((IAC, WILL, OPT_TTYPE)))
+        self.send_sb(OPT_TTYPE, bytes((TTYPE_IS,)) + self.ttype.encode("ascii", "replace"))
+        self.m.ttype_sent = True
+        self.m.events.append(f"early TTYPE {self.ttype}")
 
     def send(self, payload: bytes) -> None:
         self.sock.sendall(payload)
@@ -223,12 +241,52 @@ class TelnetProbeClient:
         self.sock.close()
 
 
-def expected_failures(metrics: Metrics, ttype: str, expect: str) -> list[str]:
+def requested_profile(ttype: str) -> str:
+    if ttype in ("xterm", "ansi"):
+        return "auto"
+    if ttype == "vt100":
+        return "vt100"
+    return "dumb"
+
+
+def infer_observed_profile(metrics: Metrics) -> str:
+    if metrics.da_received and metrics.dsr_received:
+        return "auto"
+    if not metrics.da_received and metrics.dsr_received:
+        return "vt100"
+    if not metrics.da_received and not metrics.dsr_received and metrics.prompt_seen:
+        return "dumb"
+    return "ambiguous"
+
+
+def expected_failures(metrics: Metrics, ttype: str, expect: str,
+                      server_profile: str = "") -> list[str]:
     failures: list[str] = []
     if not metrics.connected:
         failures.append("not connected")
     if metrics.error:
         failures.append(f"socket error: {metrics.error}")
+
+    expected_profile = requested_profile(ttype)
+    observed = infer_observed_profile(metrics)
+    metrics.expected_profile = expected_profile
+    metrics.observed_profile = observed
+    metrics.server_profile = server_profile
+
+    if server_profile:
+        metrics.profile_confirmed = server_profile != "unknown"
+        if metrics.profile_confirmed and server_profile != expected_profile:
+            failures.append(
+                f"server profile {server_profile} does not match requested {expected_profile}")
+        if not metrics.profile_confirmed:
+            failures.append("server profile not confirmed")
+    else:
+        metrics.profile_confirmed = observed != "ambiguous"
+        if metrics.profile_confirmed and observed != expected_profile:
+            failures.append(
+                f"observed profile {observed} does not match requested {expected_profile}")
+        if not metrics.profile_confirmed:
+            failures.append("server profile not confirmed; pass --server-profile from TELNET-EXP log")
 
     if expect == "final":
         if ttype in ("xterm", "ansi"):
@@ -271,6 +329,8 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--expect", choices=("final", "old"), default="final",
                         help="expected observation: final functionality or old-bug reproduction")
+    parser.add_argument("--server-profile", choices=("auto", "vt100", "ansi", "dumb", "unknown"),
+                        default="", help="profile confirmed from the TELNET-EXP shell profile log")
     parser.add_argument("--timeout", type=float, default=8.0)
     parser.add_argument("--reconnect-delay", type=float, default=2.0)
     parser.add_argument("--json-out")
@@ -292,7 +352,8 @@ def main() -> int:
                     metrics.raw_hex = bytes(client.data).hex()
                 client.close()
         metrics.expectation = args.expect
-        metrics.failures = expected_failures(metrics, args.ttype, args.expect)
+        metrics.failures = expected_failures(metrics, args.ttype, args.expect,
+                                             args.server_profile)
         metrics.success = not metrics.failures
         results.append(metrics)
         transcript.append(metrics.text)
