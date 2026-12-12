@@ -157,6 +157,34 @@ dependent library leases while workers or callbacks can still use them. Stop
 and join that work before releasing handles, leases or the module itself.
 Keep resources alive if shutdown must be retried.
 
+### TLS with a caller-provided trust anchor
+
+The `net` service appends `tls_connect_ca` for connections whose certificate is
+issued by a private CA and whose TLS server name differs from the address used
+for the TCP connection. It takes the address, port, server name, PEM trust
+anchor, timeout and output channel.
+
+The PEM is copied into the TLS session and may be released when the call
+returns. The firmware certificate bundle is not consulted. Verify the server
+name against the certificate and close the channel when finished.
+
+Look up the table through the appended member and check the returned
+`struct_size` before calling it. Older firmware omits the method:
+
+```c
+const solar_os_native_net_api_v1_t *net = solar_os_native_net_get(
+    host->get_service,
+    SOLAR_OS_NATIVE_THROUGH(solar_os_native_net_api_v1_t, tls_connect_ca));
+if (!net || net->struct_size <
+        SOLAR_OS_NATIVE_THROUGH(solar_os_native_net_api_v1_t, tls_connect_ca)) {
+    return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
+}
+```
+
+Use TLS as the send/receive type on the returned channel and close it with the
+normal channel close call. Reservations and timeouts follow the same limits as
+other `net` TLS operations.
+
 Use `cc sdk list`, `cc sdk show HEADER`, and `cc sdk export NEW_DIRECTORY` to
 browse or export the headers installed on the device. See [C compiler](c.md).
 
