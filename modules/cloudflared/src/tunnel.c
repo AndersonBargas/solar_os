@@ -1,0 +1,279 @@
+#include "tunnel.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "util.h"
+
+static const char *const k_meta = "{\"src\":\"origin\"}";
+
+void tunnel_log(tunnel *tunnel, const char *message)
+{
+    if (tunnel && tunnel->platform.log) tunnel->platform.log(tunnel->platform.user, message);
+}
+
+static tunnel_response_slot *find_slot(tunnel *tunnel, int32_t stream_id, bool create)
+{
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->responses[i].stream_id == stream_id && tunnel->responses[i].body) {
+            return &tunnel->responses[i];
+        }
+    }
+    if (!create) return NULL;
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->responses[i].stream_id == 0) {
+            tunnel->responses[i].stream_id = stream_id;
+            return &tunnel->responses[i];
+        }
+    }
+    return NULL;
+}
+
+static int tunnel_read_callback(void *user, void *buffer, size_t capacity)
+{
+    tunnel *tunnel = user;
+    return tunnel->platform.read ? tunnel->platform.read(tunnel->platform.user,
+                                                         buffer, capacity) : -1;
+}
+
+static int tunnel_write_callback(void *user, const void *buffer, size_t length)
+{
+    tunnel *tunnel = user;
+    return tunnel->platform.write ? tunnel->platform.write(tunnel->platform.user,
+                                                           buffer, length) : -1;
+}
+
+static void h2_log_callback(void *user, const char *message)
+{
+    tunnel_log(user, message);
+}
+
+static void h2_request_callback(void *user, int32_t stream_id, const h2_request *request,
+                                const uint8_t *body, size_t body_length)
+{
+    tunnel *tunnel = user;
+    char detail[160];
+    snprintf(detail, sizeof(detail), "request %s %s", request->method, request->path);
+    tunnel_log(tunnel, detail);
+
+    if (request->body_overflow) {
+        const uint8_t *text = (const uint8_t *)"request body too large\n";
+        const h2_header headers[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 413, headers, 1,
+                                 text, strlen((const char *)text));
+        return;
+    }
+
+    tunnel_origin_response response;
+    memset(&response, 0, sizeof(response));
+    if (!tunnel->platform.origin_request ||
+        tunnel->platform.origin_request(tunnel->platform.user, request, body, body_length,
+                                        &response) != 0) {
+        tunnel_log(tunnel, "origin request failed");
+        const uint8_t *text = (const uint8_t *)"origin unavailable\n";
+        const h2_header headers[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_response(&tunnel->h2, stream_id, 502, headers, 1,
+                                 text, strlen((const char *)text));
+        return;
+    }
+
+    char content_length[32];
+    if (response.content_length[0]) {
+        snprintf(content_length, sizeof(content_length), "%s", response.content_length);
+    } else {
+        snprintf(content_length, sizeof(content_length), "%zu", response.body_length);
+    }
+    h2_header headers[3] = {
+        {"cf-cloudflared-response-headers", response.serialized_headers},
+        {"cf-cloudflared-response-meta", k_meta},
+        {"content-length", content_length},
+    };
+    if (response.serialized_length == 0U) {
+        headers[0].value = "";
+    }
+    if (response.body && response.body_length > 0U) {
+        tunnel_response_slot *slot = find_slot(tunnel, stream_id, true);
+        if (!slot) {
+            if (tunnel->platform.free_response) {
+                tunnel->platform.free_response(tunnel->platform.user, response.body);
+            }
+            const uint8_t *text = (const uint8_t *)"too many concurrent responses\n";
+            const h2_header simple[] = {{"content-type", "text/plain"}};
+            (void)h2_submit_response(&tunnel->h2, stream_id, 503, simple, 1,
+                                     text, strlen((const char *)text));
+            return;
+        }
+        slot->body = response.body;
+        if (h2_submit_response(&tunnel->h2, stream_id, response.status,
+                               headers, 3, response.body, response.body_length) != 0) {
+            tunnel_log(tunnel, "submit response failed");
+            tunnel->platform.free_response(tunnel->platform.user, response.body);
+            slot->body = NULL;
+            slot->stream_id = 0;
+        }
+    } else {
+        if (h2_submit_response(&tunnel->h2, stream_id, response.status,
+                               headers, 3, NULL, 0) != 0) {
+            tunnel_log(tunnel, "could not submit response");
+        }
+        if (response.body && tunnel->platform.free_response) {
+            tunnel->platform.free_response(tunnel->platform.user, response.body);
+        }
+    }
+}
+
+static void h2_control_start_callback(void *user, int32_t stream_id)
+{
+    tunnel *tunnel = user;
+    (void)stream_id;
+    if (tunnel->bootstrap_sent) return;
+    uint8_t message[1024];
+    size_t length = 0;
+    if (rpc_build_bootstrap(message, sizeof(message), &length) == 0) {
+        if (h2_send_control(&tunnel->h2, message, length) == 0) {
+            tunnel->bootstrap_sent = true;
+        }
+    }
+}
+
+static int handle_control_message(tunnel *tunnel)
+{
+    while (tunnel->control_in_length >= 8U) {
+        const uint32_t segments = (uint32_t)tunnel->control_in[0] |
+                                  ((uint32_t)tunnel->control_in[1] << 8) |
+                                  ((uint32_t)tunnel->control_in[2] << 16) |
+                                  ((uint32_t)tunnel->control_in[3] << 24);
+        const uint32_t segment_count = segments + 1U;
+        if (segment_count == 0U || segment_count > 16U) return -1;
+        const size_t table = 4U * (1U + segment_count);
+        if (tunnel->control_in_length < table) return 0;
+        uint64_t total = table;
+        for (uint32_t i = 0; i < segment_count; i++) {
+            const size_t offset = 4U + 4U * i;
+            const uint32_t words = (uint32_t)tunnel->control_in[offset] |
+                                   ((uint32_t)tunnel->control_in[offset + 1] << 8) |
+                                   ((uint32_t)tunnel->control_in[offset + 2] << 16) |
+                                   ((uint32_t)tunnel->control_in[offset + 3] << 24);
+            total += (uint64_t)words * 8U;
+        }
+        if (total > TUNNEL_CONTROL_MAX || total > tunnel->control_in_length) return 0;
+
+        rpc_outcome outcome;
+        const int result = rpc_handle_message(tunnel->control_in, (size_t)total,
+                                              &tunnel->registration, &outcome);
+        if (result != 0 || tunnel->registration.error[0] != 0) {
+            tunnel_log(tunnel, tunnel->registration.error);
+            return -1;
+        }
+        if (outcome.action == RPC_ACTION_REGISTER) {
+            uint8_t message[16384];
+            size_t length = 0;
+            if (rpc_build_register(message, sizeof(message), &length,
+                                   &tunnel->credentials, 0, tunnel->client_id,
+                                   "2026.12.0", "solaros") != 0) {
+                return -1;
+            }
+            if (h2_send_control(&tunnel->h2, message, length) != 0) return -1;
+        } else if (outcome.action == RPC_ACTION_RETURN_BOOTSTRAP) {
+            uint8_t response[1024];
+            size_t length = 0;
+            if (rpc_build_return_bootstrap(response, sizeof(response), &length,
+                                           outcome.question_id) == 0) {
+                (void)h2_send_control(&tunnel->h2, response, length);
+            }
+        } else if (outcome.action == RPC_ACTION_RETURN_UNIMPLEMENTED) {
+            uint8_t response[1024];
+            size_t length = 0;
+            if (rpc_build_return_exception(response, sizeof(response), &length,
+                                           outcome.question_id, "unimplemented") == 0) {
+                (void)h2_send_control(&tunnel->h2, response, length);
+            }
+        }
+        if (tunnel->registration.registered && !tunnel->registered) {
+            tunnel->registered = true;
+            char uuid[40];
+            util_hex(tunnel->registration.uuid, 16, uuid, sizeof(uuid));
+            char detail[160];
+            snprintf(detail, sizeof(detail), "registered uuid=%s location=%s remote=%s",
+                     uuid, tunnel->registration.location,
+                     tunnel->registration.remotely_managed ? "yes" : "no");
+            tunnel_log(tunnel, detail);
+        }
+        memmove(tunnel->control_in, tunnel->control_in + total,
+                tunnel->control_in_length - (size_t)total);
+        tunnel->control_in_length -= (size_t)total;
+    }
+    return 0;
+}
+
+static void h2_control_data_callback(void *user, const uint8_t *data, size_t length)
+{
+    tunnel *tunnel = user;
+    if (length > TUNNEL_CONTROL_MAX - tunnel->control_in_length) {
+        tunnel_log(tunnel, "control stream overflow");
+        h2_stop(&tunnel->h2);
+        return;
+    }
+    memcpy(tunnel->control_in + tunnel->control_in_length, data, length);
+    tunnel->control_in_length += length;
+    if (handle_control_message(tunnel) != 0) {
+        tunnel_log(tunnel, "control protocol error");
+        h2_stop(&tunnel->h2);
+    }
+}
+
+static void h2_closed_callback(void *user, int32_t stream_id)
+{
+    tunnel *tunnel = user;
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->responses[i].stream_id == stream_id) {
+            if (tunnel->responses[i].body && tunnel->platform.free_response) {
+                tunnel->platform.free_response(tunnel->platform.user,
+                                               tunnel->responses[i].body);
+            }
+            tunnel->responses[i].body = NULL;
+            tunnel->responses[i].stream_id = 0;
+            break;
+        }
+    }
+}
+
+int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
+                const rpc_credentials *credentials)
+{
+    if (!tunnel || !platform || !credentials) return -1;
+    memset(tunnel, 0, sizeof(*tunnel));
+    tunnel->platform = *platform;
+    tunnel->credentials = *credentials;
+    util_random_bytes(tunnel->client_id, sizeof(tunnel->client_id));
+    h2_config config;
+    memset(&config, 0, sizeof(config));
+    config.user = tunnel;
+    config.read = tunnel_read_callback;
+    config.write = tunnel_write_callback;
+    config.log = h2_log_callback;
+    config.on_request = h2_request_callback;
+    config.on_control_start = h2_control_start_callback;
+    config.on_control_data = h2_control_data_callback;
+    config.on_closed = h2_closed_callback;
+    h2_init(&tunnel->h2, &config);
+    return 0;
+}
+
+int tunnel_run(tunnel *tunnel)
+{
+    if (!tunnel) return -1;
+    const int result = h2_run(&tunnel->h2);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "tunnel loop returned %d", result);
+    tunnel_log(tunnel, detail);
+    if (tunnel->platform.stopped) tunnel->platform.stopped(tunnel->platform.user);
+    return result;
+}
+
+void tunnel_stop(tunnel *tunnel)
+{
+    if (!tunnel) return;
+    tunnel->stopped = true;
+    h2_stop(&tunnel->h2);
+}
