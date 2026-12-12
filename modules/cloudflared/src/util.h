@@ -11,6 +11,8 @@ char *util_base64_encode_nopad(const uint8_t *data, size_t length,
                                char *out, size_t capacity);
 int util_uuid_parse(const char *text, uint8_t out[16]);
 int util_json_string(const char *json, const char *key, char *out, size_t capacity);
+typedef int (*util_random_fn)(uint8_t *out, size_t length);
+void util_set_random_source(util_random_fn source);
 void util_random_bytes(uint8_t *out, size_t length);
 void util_hex(const uint8_t *data, size_t length, char *out, size_t capacity);
 

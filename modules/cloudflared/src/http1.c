@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "util.h"
 
@@ -15,6 +16,15 @@ static char serialized_buffer[HTTP1_SERIALIZED_MAX];
 static char header_copy[4096];
 static char encoded_name_buffer[256];
 static char encoded_value_buffer[2048];
+
+static bool contains_case_insensitive(const char *text, const char *needle)
+{
+    const size_t length = strlen(needle);
+    for (; *text; text++) {
+        if (strncasecmp(text, needle, length) == 0) return true;
+    }
+    return false;
+}
 
 static bool hop_by_hop(const char *name)
 {
@@ -281,7 +291,7 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
         if (!end) break;
         *end = 0;
         if (strncasecmp(line, "Transfer-Encoding:", 18) == 0 &&
-            strcasestr(line + 18, "chunked")) {
+            contains_case_insensitive(line + 18, "chunked")) {
             chunked = true;
         } else if (strncasecmp(line, "Content-Length:", 15) == 0) {
             content_length_value = (size_t)strtoul(line + 15, NULL, 10);

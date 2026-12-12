@@ -1,11 +1,13 @@
 #include "util.h"
 
 #include <ctype.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef CLOUDFLARED_DEVICE
+#include <fcntl.h>
 #include <unistd.h>
+#endif
 
 static int b64_value(unsigned char ch, bool url_safe)
 {
@@ -124,9 +126,20 @@ int util_json_string(const char *json, const char *key, char *out, size_t capaci
     return 0;
 }
 
+static util_random_fn random_source;
+
+void util_set_random_source(util_random_fn source)
+{
+    random_source = source;
+}
+
 void util_random_bytes(uint8_t *out, size_t length)
 {
     if (!out || length == 0U) return;
+    if (random_source && random_source(out, length) == 0) return;
+#ifdef CLOUDFLARED_DEVICE
+    memset(out, 0, length);
+#else
     const int fd = open("/dev/urandom", O_RDONLY);
     if (fd >= 0) {
         size_t offset = 0;
@@ -141,6 +154,7 @@ void util_random_bytes(uint8_t *out, size_t length)
     for (size_t i = 0; i < length; i++) {
         out[i] = (uint8_t)(rand() & 0xff);
     }
+#endif
 }
 
 void util_hex(const uint8_t *data, size_t length, char *out, size_t capacity)

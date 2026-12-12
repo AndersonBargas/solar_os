@@ -22,6 +22,13 @@ esp_err_t solar_os_tls_write(solar_os_tls_connection_t *connection, const void *
     size_t size, uint32_t timeout_ms, solar_os_tls_cancel_fn cancel, void *user, size_t *transferred);
 void solar_os_tls_close(solar_os_tls_connection_t *connection);
 
+/* Connect to `address` but verify `server_name` against a caller-provided PEM
+ * trust anchor. The PEM is copied into the TLS session and may be released
+ * after this call returns. */
+esp_err_t solar_os_tls_connect_ca(const char *address, uint16_t port,
+    const char *server_name, const char *ca_pem, uint32_t timeout_ms,
+    solar_os_tls_cancel_fn cancel, void *user, solar_os_tls_connection_t **connection);
+
 /* Upgrade an already connected nonblocking TCP socket. Takes ownership of fd,
  * including on failure. The hostname is verified using the firmware bundle. */
 esp_err_t solar_os_tls_upgrade_socket(int fd, const char *host, uint32_t timeout_ms,

@@ -850,6 +850,31 @@ esp_err_t solar_os_net_session_tls_connect(solar_os_net_session_t *session, cons
     return error;
 }
 
+esp_err_t solar_os_net_session_tls_connect_ca(solar_os_net_session_t *session,
+    const char *address, uint16_t port, const char *server_name,
+    const char *ca_pem, uint32_t timeout_ms, uint32_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    *out = 0;
+    if (!session || !address || !*address || !server_name || !*server_name ||
+        !ca_pem || !*ca_pem || !port || net_validate_timeout(timeout_ms) != ESP_OK)
+        return ESP_ERR_INVALID_ARG;
+    const esp_err_t ip = net_require_ip();
+    if (ip != ESP_OK) return ip;
+    if (net_cancelled(session)) return ESP_ERR_INVALID_STATE;
+
+    solar_os_net_channel_t *channel = net_reserve_channel(session, SOLAR_OS_NET_CHANNEL_TLS, out);
+    if (!channel) return ESP_ERR_NO_MEM;
+    const esp_err_t error = solar_os_tls_connect_ca(address, port, server_name, ca_pem,
+        timeout_ms ? timeout_ms : SOLAR_OS_NET_DEFAULT_CONNECT_TIMEOUT_MS,
+        session->should_cancel, session->cancel_user, &channel->tls);
+    if (error) {
+        net_release_channel(channel);
+        *out = 0;
+    }
+    return error;
+}
+
 esp_err_t solar_os_net_session_tls_send(solar_os_net_session_t *session, uint32_t id,
     const void *data, size_t length, uint32_t timeout_ms)
 {

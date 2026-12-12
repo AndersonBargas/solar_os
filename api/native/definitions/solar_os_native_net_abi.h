@@ -78,4 +78,11 @@ typedef struct {
      * close its channel. Reopen the connection before retrying a write. */
     int (*tls_connect)(solar_os_native_handle_t context, const char *host, uint16_t port,
         uint32_t timeout_ms, uint32_t *channel);
+    /* Open a verified TLS byte stream to `address`, using `server_name` for
+     * SNI and hostname verification and `ca_pem` as the only trust anchor.
+     * The certificate bundle is not consulted. `ca_pem` may be released after
+     * the call returns. Use TLS as the send/receive type. */
+    int (*tls_connect_ca)(solar_os_native_handle_t context, const char *address,
+        uint16_t port, const char *server_name, const char *ca_pem,
+        uint32_t timeout_ms, uint32_t *channel);
 } solar_os_native_net_api_v1_t;

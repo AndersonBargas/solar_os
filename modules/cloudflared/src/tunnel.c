@@ -166,7 +166,7 @@ static int handle_control_message(tunnel *tunnel)
             return -1;
         }
         if (outcome.action == RPC_ACTION_REGISTER) {
-            uint8_t message[16384];
+            static uint8_t message[4096];
             size_t length = 0;
             if (rpc_build_register(message, sizeof(message), &length,
                                    &tunnel->credentials, 0, tunnel->client_id,
