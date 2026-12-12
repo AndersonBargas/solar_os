@@ -155,6 +155,21 @@ static bool cloudflared_tick(uint32_t now_ms)
                                         : SOLAR_OS_NATIVE_OK);
         }
     }
+    const solar_os_native_thread_api_v1_t *thread = service_lookup(
+        "thread", sizeof(solar_os_native_thread_api_v1_t));
+    if (thread && thread->worker_join && job_worker) {
+        thread->worker_join(job_worker);
+        job_worker = NULL;
+    }
+    if (services.net && services.net_context) {
+        services.net->close(services.net_context);
+        services.net_context = 0;
+    }
+    if (services.memory && job_tunnel) {
+        services.memory->free(job_tunnel);
+        job_tunnel = NULL;
+    }
+    job_done = false;
     return false;
 }
 
