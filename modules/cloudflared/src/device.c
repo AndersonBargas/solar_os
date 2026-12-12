@@ -351,6 +351,7 @@ static int origin_receive(void *user, uint32_t handle, void *data, size_t capaci
 {
     device_context *context = user;
     (void)handle;
+    if (capacity > 65536U) capacity = 65536U;
     solar_os_native_net_receive_v1_t received;
     memset(&received, 0, sizeof(received));
     const int result = context->services->net->receive(
