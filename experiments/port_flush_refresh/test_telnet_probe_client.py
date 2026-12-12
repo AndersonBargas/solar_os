@@ -83,6 +83,19 @@ class TelnetProbeClientTest(unittest.TestCase):
         self.assertEqual(bytes(c.data), b"user@sticky:/ ")
         self.assertNotEqual(bytes(c.raw), bytes(c.data))
 
+    def test_early_ttype_is_announced_before_server_do(self):
+        c = make_client()
+        c.announce_ttype_early()
+        expected = (bytes((client_module.IAC, client_module.WILL, client_module.OPT_TTYPE))
+                    + bytes((client_module.IAC, client_module.SB, client_module.OPT_TTYPE,
+                             client_module.TTYPE_IS)) + b"xterm"
+                    + bytes((client_module.IAC, client_module.SE)))
+        self.assertEqual(bytes(c.sock.sent), expected)
+        self.assertTrue(c.m.ttype_sent)
+        self.assertEqual(client_module.requested_profile("xterm"), "auto")
+        self.assertEqual(client_module.requested_profile("vt100"), "vt100")
+        self.assertEqual(client_module.requested_profile("dumb"), "dumb")
+
     def test_ttype_negotiation_fragmented_across_packets(self):
         c = make_client()
         c.feed(bytes((client_module.IAC, client_module.DO, client_module.OPT_TTYPE)))
@@ -101,9 +114,13 @@ class TelnetProbeClientTest(unittest.TestCase):
             prompt_seen=True, command_sent=True, command_prompt_seen=True)
         self.assertEqual(client_module.expected_failures(final, "xterm", "final"), [])
         old = client_module.Metrics(ttype="xterm", connected=True)
-        self.assertEqual(client_module.expected_failures(old, "xterm", "old"), [])
+        self.assertEqual(client_module.expected_failures(old, "xterm", "old", "auto"), [])
         self.assertIn("initial prompt not delivered",
-                      client_module.expected_failures(old, "xterm", "final"))
+                      client_module.expected_failures(old, "xterm", "final", "auto"))
+        self.assertTrue(any("server profile not confirmed" in f
+                            for f in client_module.expected_failures(old, "xterm", "old")))
+        self.assertTrue(any("does not match requested" in f
+                            for f in client_module.expected_failures(old, "vt100", "old", "auto")))
 
 
 if __name__ == "__main__":
