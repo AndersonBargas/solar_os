@@ -478,8 +478,8 @@ firmware with the custom-CA TLS ABI, and the `net`, `thread`, `memory`,
 
 This is a public tunnel while it runs. It has no access policy of its own; do
 not expose an authenticated service without an additional access layer. Quick
-tunnels do not survive a reboot. HTTP only; request bodies are capped at 16 KiB
-and origin responses at 256 KiB.
+tunnels do not survive a reboot. HTTP and WebSocket upgrades are proxied;
+HTTP request bodies are capped at 16 KiB and origin responses at 256 KiB.
 
 ## daq
 

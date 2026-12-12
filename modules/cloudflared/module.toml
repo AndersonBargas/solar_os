@@ -2,8 +2,8 @@ schema_version = 2
 type = "job"
 id = "cloudflared"
 name = "Cloudflare Tunnel"
-version = "0.1.0"
-description = "Expose one local HTTP port through a Cloudflare quick tunnel."
+version = "0.2.0"
+description = "Expose one local HTTP/WebSocket port through a Cloudflare quick or named tunnel."
 target = "esp32s3"
 native_abi = 1
 lifecycle_abi = 1
@@ -28,6 +28,7 @@ sources = [
     "src/h2.c",
     "src/hpack.c",
     "src/http1.c",
+    "src/ws.c",
     "src/capnp.c",
     "src/rpc.c",
     "src/util.c",

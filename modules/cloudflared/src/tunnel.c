@@ -43,6 +43,111 @@ static int tunnel_write_callback(void *user, const void *buffer, size_t length)
                                                            buffer, length) : -1;
 }
 
+static tunnel_websocket_slot *find_websocket(tunnel *tunnel, int32_t stream_id)
+{
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->websockets[i].active &&
+            tunnel->websockets[i].stream_id == stream_id) {
+            return &tunnel->websockets[i];
+        }
+    }
+    return NULL;
+}
+
+static tunnel_websocket_slot *allocate_websocket(tunnel *tunnel, int32_t stream_id)
+{
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (!tunnel->websockets[i].active) {
+            tunnel->websockets[i].stream_id = stream_id;
+            tunnel->websockets[i].handle = 0;
+            tunnel->websockets[i].active = true;
+            return &tunnel->websockets[i];
+        }
+    }
+    return NULL;
+}
+
+static void release_websocket(tunnel *tunnel, tunnel_websocket_slot *slot)
+{
+    if (!slot || !slot->active) return;
+    if (tunnel->platform.websocket_close && slot->handle) {
+        tunnel->platform.websocket_close(tunnel->platform.user, slot->handle);
+    }
+    slot->active = false;
+    slot->stream_id = 0;
+    slot->handle = 0;
+}
+
+static int websocket_open_callback(void *user, int32_t stream_id,
+                                   const h2_request *request)
+{
+    tunnel *tunnel = user;
+    if (!tunnel->platform.websocket_open) return -1;
+    ws_open_result result;
+    memset(&result, 0, sizeof(result));
+    const int opened = tunnel->platform.websocket_open(tunnel->platform.user,
+                                                       stream_id, request, &result);
+    if (opened != 0 || result.status != 101 || result.serialized_length == 0U) {
+        const h2_header headers[] = {{"content-type", "text/plain"}};
+        (void)h2_submit_websocket_response(&tunnel->h2, stream_id, 502,
+                                           headers, 1);
+        (void)h2_close_websocket(&tunnel->h2, stream_id);
+        return -1;
+    }
+    tunnel_websocket_slot *slot = allocate_websocket(tunnel, stream_id);
+    if (!slot) {
+        if (tunnel->platform.websocket_close && result.handle) {
+            tunnel->platform.websocket_close(tunnel->platform.user, result.handle);
+        }
+        return -1;
+    }
+    slot->handle = result.handle;
+    const h2_header headers[2] = {
+        {"cf-cloudflared-response-headers", result.serialized_headers},
+        {"cf-cloudflared-response-meta", k_meta},
+    };
+    if (h2_submit_websocket_response(&tunnel->h2, stream_id, 200, headers, 2) != 0) {
+        release_websocket(tunnel, slot);
+        return -1;
+    }
+    if (result.pending_length > 0U &&
+        h2_send_websocket(&tunnel->h2, stream_id, result.pending,
+                          result.pending_length) != 0) {
+        release_websocket(tunnel, slot);
+        return -1;
+    }
+    return 0;
+}
+
+static void h2_websocket_start_callback(void *user, int32_t stream_id,
+                                        const h2_request *request)
+{
+    tunnel *tunnel = user;
+    if (websocket_open_callback(tunnel, stream_id, request) != 0) {
+        tunnel_log(tunnel, "websocket origin handshake failed");
+    }
+}
+
+static void h2_websocket_data_callback(void *user, int32_t stream_id,
+                                       const uint8_t *data, size_t length)
+{
+    tunnel *tunnel = user;
+    tunnel_websocket_slot *slot = find_websocket(tunnel, stream_id);
+    if (!slot || !tunnel->platform.websocket_send ||
+        tunnel->platform.websocket_send(tunnel->platform.user, slot->handle,
+                                        data, length) != 0) {
+        if (slot) release_websocket(tunnel, slot);
+        (void)h2_close_websocket(&tunnel->h2, stream_id);
+    }
+}
+
+static void h2_websocket_close_callback(void *user, int32_t stream_id)
+{
+    tunnel *tunnel = user;
+    tunnel_websocket_slot *slot = find_websocket(tunnel, stream_id);
+    if (slot) release_websocket(tunnel, slot);
+}
+
 static void h2_log_callback(void *user, const char *message)
 {
     tunnel_log(user, message);
@@ -55,19 +160,6 @@ static void h2_request_callback(void *user, int32_t stream_id, const h2_request 
     char detail[160];
     snprintf(detail, sizeof(detail), "request %s %s", request->method, request->path);
     tunnel_log(tunnel, detail);
-
-    for (size_t i = 0; i < request->headers->count; i++) {
-        if (strcmp(request->headers->fields[i].name,
-                   "cf-cloudflared-proxy-connection-upgrade") == 0 &&
-            strcmp(request->headers->fields[i].value, "websocket") == 0) {
-            const uint8_t *text = (const uint8_t *)"websocket is not implemented\n";
-            const h2_header headers[] = {{"content-type", "text/plain"}};
-            tunnel_log(tunnel, "websocket upgrade rejected");
-            (void)h2_submit_response(&tunnel->h2, stream_id, 501, headers, 1,
-                                     text, strlen((const char *)text));
-            return;
-        }
-    }
 
     if (request->body_overflow) {
         const uint8_t *text = (const uint8_t *)"request body too large\n";
@@ -238,6 +330,8 @@ static void h2_control_data_callback(void *user, const uint8_t *data, size_t len
 static void h2_closed_callback(void *user, int32_t stream_id)
 {
     tunnel *tunnel = user;
+    tunnel_websocket_slot *websocket = find_websocket(tunnel, stream_id);
+    if (websocket) release_websocket(tunnel, websocket);
     for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
         if (tunnel->responses[i].stream_id == stream_id) {
             if (tunnel->responses[i].body && tunnel->platform.free_response) {
@@ -255,12 +349,39 @@ void tunnel_reset(tunnel *tunnel)
 {
     if (!tunnel) return;
     for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        if (tunnel->websockets[i].active) {
+            release_websocket(tunnel, &tunnel->websockets[i]);
+        }
+    }
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
         if (tunnel->responses[i].body && tunnel->platform.free_response) {
             tunnel->platform.free_response(tunnel->platform.user,
                                            tunnel->responses[i].body);
         }
     }
     memset(tunnel, 0, sizeof(*tunnel));
+}
+
+void tunnel_poll(tunnel *tunnel)
+{
+    if (!tunnel || !tunnel->platform.websocket_receive) return;
+    uint8_t buffer[4096];
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        tunnel_websocket_slot *slot = &tunnel->websockets[i];
+        if (!slot->active) continue;
+        const int received = tunnel->platform.websocket_receive(
+            tunnel->platform.user, slot->handle, buffer, sizeof(buffer), 10);
+        if (received > 0) {
+            if (h2_send_websocket(&tunnel->h2, slot->stream_id, buffer,
+                                  (size_t)received) != 0) {
+                (void)h2_close_websocket(&tunnel->h2, slot->stream_id);
+                release_websocket(tunnel, slot);
+            }
+        } else if (received < 0) {
+            (void)h2_close_websocket(&tunnel->h2, slot->stream_id);
+            release_websocket(tunnel, slot);
+        }
+    }
 }
 
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
@@ -280,6 +401,9 @@ int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
     config.on_request = h2_request_callback;
     config.on_control_start = h2_control_start_callback;
     config.on_control_data = h2_control_data_callback;
+    config.on_websocket_start = h2_websocket_start_callback;
+    config.on_websocket_data = h2_websocket_data_callback;
+    config.on_websocket_close = h2_websocket_close_callback;
     config.on_closed = h2_closed_callback;
     h2_init(&tunnel->h2, &config);
     return 0;

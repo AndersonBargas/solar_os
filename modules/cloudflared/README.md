@@ -1,8 +1,8 @@
 # cloudflared job
 
-Native SolarOS job that exposes one local HTTP port through a Cloudflare
-quick tunnel. It speaks the connector protocol directly; it does not run the
-Go cloudflared binary.
+Native SolarOS job that exposes one local HTTP/WebSocket port through a
+Cloudflare quick or named tunnel. It speaks the connector protocol directly;
+it does not run the Go cloudflared binary.
 
 ```text
 job start cloudflared 8080
@@ -41,9 +41,9 @@ python3 scripts/build_native_component.py \
   --output build/cloudflared
 ```
 
-The artifact is `solaros_cloudflared.job.elf`. The host-side protocol tests and
-the `scripts/minimal-e2e.sh` harness live in this directory; they are not part
-of the device ELF.
+The artifact is `solaros_cloudflared.job.elf`. The host-side protocol tests,
+`scripts/minimal-e2e.sh` and `scripts/websocket-e2e.sh` live in this
+directory; they are not part of the device ELF.
 
 `scripts/package.sh` builds the ELF, lays it out as
 `jobs/cloudflared/<version>/<sha256>.elf`, and emits a catalog entry with the
@@ -58,8 +58,10 @@ CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
 
 ## Limits
 
-- HTTP only (WebSocket upgrade is not implemented yet).
-- Request bodies are capped at 16 KiB and origin responses at 256 KiB.
+- HTTP and WebSocket. WebSocket upgrades are proxied full-duplex to the local
+  origin after the `101` handshake.
+- HTTP request bodies are capped at 16 KiB and origin responses at 256 KiB;
+  each WebSocket stream has an 8 KiB outbound queue.
 - A lost edge connection retries with exponential backoff (2 s to 30 s);
   quick tunnels can expire when the connector stays down for too long.
 - A quick tunnel is public while the job runs. Do not expose authenticated

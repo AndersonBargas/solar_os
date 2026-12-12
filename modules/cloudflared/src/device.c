@@ -6,6 +6,7 @@
 #include "cloudflare_ca.h"
 #include "http1.h"
 #include "util.h"
+#include "ws.h"
 
 #define QUICK_RESPONSE_MAX 8192U
 #define QUICK_REQUEST_MAX 512U
@@ -15,6 +16,7 @@ typedef struct {
     uint16_t port;
     uint32_t tunnel_channel;
     uint32_t origin_channel;
+    tunnel *tunnel;
 } device_context;
 
 static char quick_response[QUICK_RESPONSE_MAX];
@@ -201,17 +203,92 @@ static void device_sleep(const cloudflared_services *services, uint32_t millisec
     }
 }
 
+static int ws_connect(void *user, const char *host, uint16_t port, uint32_t *handle)
+{
+    (void)host;
+    device_context *context = user;
+    return context->services->net->tcp_connect(context->services->net_context,
+                                               "127.0.0.1", port, 5000,
+                                               handle) == SOLAR_OS_NATIVE_OK
+               ? 0 : -1;
+}
+
+static int ws_send(void *user, uint32_t handle, const void *data, size_t length)
+{
+    device_context *context = user;
+    return context->services->net->send(context->services->net_context, handle,
+                                        SOLAR_OS_NATIVE_NET_TCP, NULL, 0,
+                                        data, length, false, 10000) ==
+                   SOLAR_OS_NATIVE_OK
+               ? 0 : -1;
+}
+
+static int ws_receive(void *user, uint32_t handle, void *data, size_t capacity,
+                      uint32_t timeout_ms)
+{
+    device_context *context = user;
+    solar_os_native_net_receive_v1_t received;
+    memset(&received, 0, sizeof(received));
+    const int result = context->services->net->receive(
+        context->services->net_context, handle, SOLAR_OS_NATIVE_NET_TCP,
+        data, capacity, timeout_ms, &received);
+    if (result != SOLAR_OS_NATIVE_OK) return -1;
+    if ((received.flags & SOLAR_OS_NATIVE_NET_CLOSED) != 0U) return -1;
+    if ((received.flags & SOLAR_OS_NATIVE_NET_TIMED_OUT) != 0U) return 0;
+    return (int)received.bytes;
+}
+
+static void ws_close(void *user, uint32_t handle)
+{
+    device_context *context = user;
+    context->services->net->channel_close(context->services->net_context, handle);
+}
+
+static int device_websocket_open(void *user, int32_t stream_id,
+                                 const h2_request *request,
+                                 ws_open_result *result)
+{
+    (void)stream_id;
+    device_context *context = user;
+    const ws_io io = {
+        .user = context,
+        .connect = ws_connect,
+        .send = ws_send,
+        .receive = ws_receive,
+        .close = ws_close,
+    };
+    return ws_open(&io, context->port, request, result);
+}
+
+static int device_websocket_send(void *user, uint32_t handle,
+                                 const uint8_t *data, size_t length)
+{
+    return ws_send(user, handle, data, length);
+}
+
+static int device_websocket_receive(void *user, uint32_t handle, void *data,
+                                    size_t capacity, uint32_t timeout_ms)
+{
+    return ws_receive(user, handle, data, capacity, timeout_ms);
+}
+
+static void device_websocket_close(void *user, uint32_t handle)
+{
+    ws_close(user, handle);
+}
+
 static int device_read(void *user, void *buffer, size_t capacity)
 {
     device_context *context = user;
     const cloudflared_services *services = context->services;
+    if (context->tunnel) tunnel_poll(context->tunnel);
     for (;;) {
         solar_os_native_net_receive_v1_t received;
         memset(&received, 0, sizeof(received));
         const int result = services->net->receive(services->net_context,
                                                   context->tunnel_channel,
                                                   SOLAR_OS_NATIVE_NET_TLS,
-                                                  buffer, capacity, 1000,
+                                                  buffer, capacity, 50,
                                                   &received);
         if (result != SOLAR_OS_NATIVE_OK) return -1;
         if (received.bytes > 0U) return (int)received.bytes;
@@ -371,6 +448,10 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
     platform.write = device_write;
     platform.origin_request = device_origin;
     platform.free_response = device_free_response;
+    platform.websocket_open = device_websocket_open;
+    platform.websocket_send = device_websocket_send;
+    platform.websocket_receive = device_websocket_receive;
+    platform.websocket_close = device_websocket_close;
     platform.log = device_tunnel_log;
     platform.stopped = NULL;
 
@@ -382,6 +463,7 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
             final_result = -1;
             break;
         }
+        context.tunnel = tunnel;
         if (connect_edge(services, &context.tunnel_channel, error,
                          error_capacity) != 0) {
             if (services->cancelled && services->cancelled(services->cancel_user)) break;

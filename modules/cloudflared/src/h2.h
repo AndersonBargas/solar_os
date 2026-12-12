@@ -37,6 +37,9 @@ typedef struct {
                        const uint8_t *body, size_t body_length);
     void (*on_control_start)(void *user, int32_t stream_id);
     void (*on_control_data)(void *user, const uint8_t *data, size_t length);
+    void (*on_websocket_start)(void *user, int32_t stream_id, const h2_request *request);
+    void (*on_websocket_data)(void *user, int32_t stream_id, const uint8_t *data, size_t length);
+    void (*on_websocket_close)(void *user, int32_t stream_id);
     void (*on_closed)(void *user, int32_t stream_id);
 } h2_config;
 
@@ -48,7 +51,13 @@ typedef struct {
     bool body_overflow;
     bool response_headers_sent;
     bool response_end_sent;
+    bool websocket;
+    bool websocket_close_requested;
+    bool websocket_close_sent;
     uint32_t send_window;
+    uint8_t ws_out[8192];
+    size_t ws_out_length;
+    size_t ws_out_offset;
     uint8_t body[H2_MAX_BODY];
     size_t body_length;
     const uint8_t *response;
@@ -90,6 +99,12 @@ int h2_submit_response(h2_conn *connection, int32_t stream_id, int status,
                        const uint8_t *body, size_t body_length);
 int h2_submit_control(h2_conn *connection, int32_t stream_id);
 int h2_send_control(h2_conn *connection, const uint8_t *data, size_t length);
+int h2_submit_websocket_response(h2_conn *connection, int32_t stream_id,
+                                 int status, const h2_header *headers,
+                                 size_t header_count);
+int h2_send_websocket(h2_conn *connection, int32_t stream_id,
+                      const uint8_t *data, size_t length);
+int h2_close_websocket(h2_conn *connection, int32_t stream_id);
 int h2_flush(h2_conn *connection);
 
 #endif

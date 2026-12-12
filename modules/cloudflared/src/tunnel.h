@@ -7,6 +7,7 @@
 
 #include "h2.h"
 #include "rpc.h"
+#include "ws.h"
 
 typedef struct {
     int status;
@@ -26,6 +27,13 @@ typedef struct {
                           const uint8_t *body, size_t body_length,
                           tunnel_origin_response *response);
     void (*free_response)(void *user, uint8_t *body);
+    int (*websocket_open)(void *user, int32_t stream_id, const h2_request *request,
+                          ws_open_result *result);
+    int (*websocket_send)(void *user, uint32_t handle, const uint8_t *data,
+                          size_t length);
+    int (*websocket_receive)(void *user, uint32_t handle, void *data,
+                             size_t capacity, uint32_t timeout_ms);
+    void (*websocket_close)(void *user, uint32_t handle);
     void (*log)(void *user, const char *message);
     void (*stopped)(void *user);
 } tunnel_platform;
@@ -36,6 +44,12 @@ typedef struct {
     int32_t stream_id;
     uint8_t *body;
 } tunnel_response_slot;
+
+typedef struct {
+    int32_t stream_id;
+    uint32_t handle;
+    bool active;
+} tunnel_websocket_slot;
 
 typedef struct {
     h2_conn h2;
@@ -49,11 +63,13 @@ typedef struct {
     bool registered;
     bool stopped;
     tunnel_response_slot responses[H2_MAX_STREAMS];
+    tunnel_websocket_slot websockets[H2_MAX_STREAMS];
 } tunnel;
 
 void tunnel_reset(tunnel *tunnel);
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
                 const rpc_credentials *credentials);
+void tunnel_poll(tunnel *tunnel);
 int tunnel_run(tunnel *tunnel);
 void tunnel_stop(tunnel *tunnel);
 void tunnel_log(tunnel *tunnel, const char *message);

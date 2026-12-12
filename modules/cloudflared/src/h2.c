@@ -240,6 +240,42 @@ int h2_flush(h2_conn *connection)
         }
     }
 
+    for (size_t i = 0; i < H2_MAX_STREAMS; i++) {
+        h2_stream *stream = &connection->streams[i];
+        if (!stream->used || !stream->websocket || !stream->response_headers_sent ||
+            stream->websocket_close_sent) {
+            continue;
+        }
+        while (stream->ws_out_offset < stream->ws_out_length) {
+            uint32_t amount = (uint32_t)(stream->ws_out_length - stream->ws_out_offset);
+            if (amount > connection->send_window) amount = connection->send_window;
+            if (amount > stream->send_window) amount = stream->send_window;
+            if (amount > connection->peer_max_frame) amount = connection->peer_max_frame;
+            if (amount == 0U) break;
+            if (send_frame(connection, FRAME_DATA, 0, stream->id,
+                           stream->ws_out + stream->ws_out_offset, amount) != 0) {
+                return -1;
+            }
+            stream->ws_out_offset += amount;
+            connection->send_window -= amount;
+            stream->send_window -= amount;
+        }
+        if (stream->ws_out_offset == stream->ws_out_length) {
+            stream->ws_out_offset = 0;
+            stream->ws_out_length = 0;
+        }
+        if (stream->websocket_close_requested &&
+            stream->ws_out_offset == stream->ws_out_length) {
+            if (send_frame(connection, FRAME_DATA, FLAG_END_STREAM, stream->id,
+                           NULL, 0) != 0) {
+                return -1;
+            }
+            stream->websocket_close_sent = true;
+            close_stream(connection, stream);
+            break;
+        }
+    }
+
     if (connection->control_stream > 0 && connection->control_offset < connection->control_length) {
         h2_stream *control = find_stream(connection, connection->control_stream);
         if (control) {
@@ -285,27 +321,44 @@ static int append_body(h2_stream *stream, const uint8_t *data, size_t length)
     return 0;
 }
 
+static void build_request(h2_conn *connection, h2_stream *stream, h2_request *request)
+{
+    memset(request, 0, sizeof(*request));
+    request->method = "GET";
+    request->path = "/";
+    request->authority = "";
+    request->headers = &connection->current_headers;
+    request->body_overflow = stream->body_overflow;
+    for (size_t i = 0; i < connection->current_headers.count; i++) {
+        const hpack_field *field = &connection->current_headers.fields[i];
+        if (strcmp(field->name, ":method") == 0) request->method = field->value;
+        else if (strcmp(field->name, ":path") == 0) request->path = field->value;
+        else if (strcmp(field->name, ":authority") == 0) request->authority = field->value;
+    }
+}
+
 static void deliver_request(h2_conn *connection, h2_stream *stream)
 {
     if (!stream || stream->request_complete || stream->control) return;
     stream->request_complete = true;
     h2_request request;
-    memset(&request, 0, sizeof(request));
-    request.method = "GET";
-    request.path = "/";
-    request.authority = "";
-    request.headers = &connection->current_headers;
-    request.body_overflow = stream->body_overflow;
-    for (size_t i = 0; i < connection->current_headers.count; i++) {
-        const hpack_field *field = &connection->current_headers.fields[i];
-        if (strcmp(field->name, ":method") == 0) request.method = field->value;
-        else if (strcmp(field->name, ":path") == 0) request.path = field->value;
-        else if (strcmp(field->name, ":authority") == 0) request.authority = field->value;
-    }
+    build_request(connection, stream, &request);
     if (connection->config.on_request) {
         connection->config.on_request(connection->config.user, stream->id, &request,
                                       stream->body, stream->body_length);
     }
+}
+
+static bool is_websocket_request(const hpack_list *headers)
+{
+    for (size_t i = 0; i < headers->count; i++) {
+        if (strcmp(headers->fields[i].name,
+                   "cf-cloudflared-proxy-connection-upgrade") == 0 &&
+            strcmp(headers->fields[i].value, "websocket") == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool is_control_request(const hpack_list *headers)
@@ -331,6 +384,19 @@ static int process_headers(h2_conn *connection, int32_t stream_id, bool end_stre
                      connection->header_length, &connection->current_headers,
                      NULL, 0) != 0) {
         return -1;
+    }
+    if (is_websocket_request(&connection->current_headers)) {
+        stream->websocket = true;
+        if (connection->config.on_websocket_start) {
+            h2_request request;
+            build_request(connection, stream, &request);
+            connection->config.on_websocket_start(connection->config.user, stream_id,
+                                                  &request);
+        }
+        if (end_stream && connection->config.on_websocket_close) {
+            connection->config.on_websocket_close(connection->config.user, stream_id);
+        }
+        return 0;
     }
     if (is_control_request(&connection->current_headers)) {
         stream->control = true;
@@ -366,6 +432,22 @@ static int process_data(h2_conn *connection, int32_t stream_id, uint8_t flags,
     if (stream->control) {
         if (data_length > 0U && connection->config.on_control_data) {
             connection->config.on_control_data(connection->config.user, data, data_length);
+        }
+        return 0;
+    }
+    if (stream->websocket) {
+        if (data_length > 0U && connection->config.on_websocket_data) {
+            connection->config.on_websocket_data(connection->config.user, stream_id,
+                                                 data, data_length);
+        }
+        if (flags & FLAG_END_STREAM) {
+            if (connection->config.on_websocket_close) {
+                connection->config.on_websocket_close(connection->config.user, stream_id);
+            }
+            if (!stream->websocket_close_requested) {
+                stream->websocket_close_requested = true;
+                (void)h2_flush(connection);
+            }
         }
         return 0;
     }
@@ -593,6 +675,55 @@ void h2_init(h2_conn *connection, const h2_config *config)
     connection->peer_max_frame = DEFAULT_MAX_FRAME;
     connection->control_stream = -1;
     hpack_context_init(&connection->hpack);
+}
+
+int h2_submit_websocket_response(h2_conn *connection, int32_t stream_id,
+                                 int status, const h2_header *headers,
+                                 size_t header_count)
+{
+    h2_stream *stream = find_stream(connection, stream_id);
+    if (!stream || !stream->websocket || stream->response_headers_sent) return -1;
+    size_t block_length = 0;
+    if (encode_block(connection, status, headers, header_count, &block_length) != 0) {
+        return -1;
+    }
+    if (send_header_block(connection, stream_id, 0,
+                          connection->out_header, block_length) != 0) {
+        return -1;
+    }
+    stream->response_headers_sent = true;
+    return 0;
+}
+
+int h2_send_websocket(h2_conn *connection, int32_t stream_id,
+                      const uint8_t *data, size_t length)
+{
+    h2_stream *stream = find_stream(connection, stream_id);
+    if (!stream || !stream->websocket || !stream->response_headers_sent ||
+        stream->websocket_close_requested || stream->websocket_close_sent) {
+        return -1;
+    }
+    if (stream->ws_out_offset > 0U) {
+        memmove(stream->ws_out, stream->ws_out + stream->ws_out_offset,
+                stream->ws_out_length - stream->ws_out_offset);
+        stream->ws_out_length -= stream->ws_out_offset;
+        stream->ws_out_offset = 0;
+    }
+    if (stream->ws_out_length + length > sizeof(stream->ws_out)) return -1;
+    if (length > 0U) {
+        memcpy(stream->ws_out + stream->ws_out_length, data, length);
+        stream->ws_out_length += length;
+    }
+    return h2_flush(connection);
+}
+
+int h2_close_websocket(h2_conn *connection, int32_t stream_id)
+{
+    h2_stream *stream = find_stream(connection, stream_id);
+    if (!stream || !stream->websocket) return -1;
+    if (!stream->response_headers_sent) return -1;
+    stream->websocket_close_requested = true;
+    return h2_flush(connection);
 }
 
 int h2_start(h2_conn *connection)

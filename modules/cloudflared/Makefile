@@ -23,7 +23,7 @@ test-token: src/util.c tests/test_token.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
 
 HOST_TUNNEL_SOURCES = src/hpack.c src/h2.c src/capnp.c src/rpc.c src/util.c \
-	src/tunnel.c src/http1.c tests/host_tunnel.c \
+	src/tunnel.c src/http1.c src/ws.c tests/host_tunnel.c \
 	../../tools/cloudflared-spike/src/tls.c \
 	../../tools/cloudflared-spike/src/quick.c
 
@@ -33,7 +33,10 @@ host-tunnel: $(HOST_TUNNEL_SOURCES)
 test-http1: src/http1.c src/util.c tests/test_http1.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
 
+test-ws: src/ws.c src/util.c tests/test_ws.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
+
 clean:
-	rm -f test-hpack test-h2 test-compat test-token host-tunnel test-http1
+	rm -f test-hpack test-h2 test-compat test-token host-tunnel test-http1 test-ws
 
 .PHONY: test clean host-tunnel test-http1

@@ -12,7 +12,8 @@ python3 "$PROJECT/scripts/build_native_component.py" \
 NAME=solaros_cloudflared.job.elf
 SHA=$(shasum -a 256 "$OUT/build/$NAME" | awk '{print $1}')
 SIZE=$(wc -c < "$OUT/build/$NAME" | tr -d ' ')
-STAGE="$OUT/jobs/cloudflared/0.1.0"
+VERSION=$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["version"])' "$ROOT/module.toml")
+STAGE="$OUT/jobs/cloudflared/$VERSION"
 mkdir -p "$STAGE"
 cp "$OUT/build/$NAME" "$STAGE/$SHA.elf"
 
