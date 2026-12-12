@@ -313,9 +313,22 @@ static int origin_connect(void *user, const char *host, uint16_t port, uint32_t 
 {
     (void)host;
     device_context *context = user;
-    const int result = context->services->net->tcp_connect(
+    int result = context->services->net->tcp_connect(
         context->services->net_context, "127.0.0.1", port, 5000,
         &context->origin_channel);
+    if (result != SOLAR_OS_NATIVE_OK && context->services->log) {
+        char address[46];
+        if (context->services->net->resolve &&
+            context->services->net->resolve("sol", address, sizeof(address)) ==
+                SOLAR_OS_NATIVE_OK) {
+            char detail[96];
+            snprintf(detail, sizeof(detail), "loopback failed; trying %s", address);
+            device_log(context->services, detail);
+            result = context->services->net->tcp_connect(
+                context->services->net_context, address, port, 5000,
+                &context->origin_channel);
+        }
+    }
     if (result != SOLAR_OS_NATIVE_OK) return -1;
     *handle = context->origin_channel;
     return 0;
@@ -383,7 +396,13 @@ static int device_origin(void *user, const h2_request *request,
         .alloc = origin_alloc,
         .free = origin_free,
     };
-    return http1_fetch(&io, context->port, request, body, body_length, response);
+    const int result = http1_fetch(&io, context->port, request, body, body_length, response);
+    if (result != 0) {
+        char detail[96];
+        snprintf(detail, sizeof(detail), "origin fetch failed: %s", http1_last_error());
+        device_log(context->services, detail);
+    }
+    return result;
 }
 
 static void device_free_response(void *user, uint8_t *body)

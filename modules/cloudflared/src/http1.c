@@ -13,6 +13,7 @@
 
 static char request_buffer[HTTP1_MAX_REQUEST];
 static char serialized_buffer[HTTP1_SERIALIZED_MAX];
+static const char *last_error;
 static char header_copy[4096];
 static char encoded_name_buffer[256];
 static char encoded_value_buffer[2048];
@@ -184,12 +185,19 @@ static int dechunk(const char *data, size_t length, uint8_t *output, size_t capa
     return 0;
 }
 
+const char *http1_last_error(void)
+{
+    return last_error ? last_error : "unknown";
+}
+
 int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
                 const uint8_t *body, size_t body_length,
                 tunnel_origin_response *response)
 {
+    last_error = NULL;
     if (!io || !request || !response || !io->connect || !io->send ||
         !io->receive || !io->close || !io->alloc) {
+        last_error = "io";
         return -1;
     }
     char *out = request_buffer;
@@ -235,11 +243,13 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
 
     uint32_t handle = 0;
     if (io->connect(io->user, "127.0.0.1", port, &handle) != 0) {
+        last_error = "connect";
         return -1;
     }
     int result = io->send(io->user, handle, out, length);
     if (result != 0) {
         io->close(io->user, handle);
+        last_error = "send";
         return -1;
     }
     char *raw = NULL;
@@ -250,6 +260,7 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
     raw = io->alloc(io->user, HTTP1_MAX_RESPONSE);
     if (!raw) {
         io->close(io->user, handle);
+        last_error = "alloc";
         return -1;
     }
     size_t raw_length = 0;
@@ -257,16 +268,19 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
     io->close(io->user, handle);
     if (result != 0) {
         if (io->free) io->free(io->user, raw);
+        last_error = "read";
         return -1;
     }
     char *header_end = strstr(raw, "\r\n\r\n");
     if (!header_end) {
         if (io->free) io->free(io->user, raw);
+        last_error = "header";
         return -1;
     }
     const int status = parse_status(raw, raw_length);
     if (status < 100 || status > 599) {
         if (io->free) io->free(io->user, raw);
+        last_error = "status";
         return -1;
     }
     *header_end = 0;
@@ -330,6 +344,7 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
                     &body_copy_length) != 0) {
             io->free(io->user, body_copy);
             io->free(io->user, raw);
+            last_error = "dechunk";
             return -1;
         }
     } else {

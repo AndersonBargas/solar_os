@@ -17,6 +17,7 @@ typedef struct {
     void (*free)(void *user, void *pointer);
 } http1_io;
 
+const char *http1_last_error(void);
 int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
                 const uint8_t *body, size_t body_length,
                 tunnel_origin_response *response);
