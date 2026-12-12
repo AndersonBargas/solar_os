@@ -26,6 +26,13 @@ static void device_log(const cloudflared_services *services, const char *text)
     if (services && services->log && services->log->text) {
         services->log->text(SOLAR_OS_NATIVE_LOG_INFO, "cloudflared", text);
     }
+    if (services && services->files && services->files->replace && text) {
+        char line[320];
+        const int length = snprintf(line, sizeof(line), "%s\n", text);
+        if (length > 0) {
+            (void)services->files->replace("/flash/cf-diag.log", line, (size_t)length);
+        }
+    }
 }
 
 static void device_tunnel_log(void *user, const char *message)
