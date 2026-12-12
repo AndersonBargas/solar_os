@@ -1,0 +1,73 @@
+name: Port flush size A/B
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            sha: 63a7df9da28f7522982c1acc0581cf66595b8b40
+          - label: head
+            sha: 10b9e72c53f85132a3f7ff739748d4972224f0ff
+    steps:
+      - name: Check out ${{ matrix.label }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 1
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install PlatformIO
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "platformio==6.2.0" "esptool==4.8.1"
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+          key: size-ab-${{ runner.os }}-${{ matrix.label }}-${{ hashFiles('platformio.ini', 'dependencies.lock') }}
+          restore-keys: |
+            size-ab-${{ runner.os }}-
+            platformio-${{ runner.os }}-
+      - name: Build ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          pio run -e seeed_reterminal_sticky
+          mkdir -p artifact
+          BUILD=.pio/build/seeed_reterminal_sticky
+          cp "$BUILD/firmware.elf" artifact/
+          cp "$BUILD/firmware.map" artifact/
+          cp "$BUILD/firmware.bin" artifact/
+          cp "$BUILD/bootloader.bin" artifact/ 2>/dev/null || true
+          cp "$BUILD/partitions.bin" artifact/ 2>/dev/null || true
+          cp "$BUILD/flasher_args.json" artifact/ 2>/dev/null || true
+          cp "$BUILD/sdkconfig" artifact/ 2>/dev/null || true
+          git log -1 --format='%H %s' > artifact/revision.txt
+          (pio run -e seeed_reterminal_sticky -t size || true) > artifact/size.txt 2>&1
+          SIZE_TOOL=$(find ~/.platformio/packages -path '*xtensa-esp32s3-elf/bin/xtensa-esp32s3-elf-size' | head -1)
+          if [ -n "$SIZE_TOOL" ]; then
+            "$SIZE_TOOL" -A artifact/firmware.elf > artifact/size-A.txt
+            "$SIZE_TOOL" -B artifact/firmware.elf > artifact/size-B.txt
+          fi
+          ls -l artifact
+      - name: Upload ${{ matrix.label }} evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: size-${{ matrix.label }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 14
