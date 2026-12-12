@@ -13,7 +13,7 @@ NAME=solaros_cloudflared.job.elf
 SHA=$(shasum -a 256 "$OUT/build/$NAME" | awk '{print $1}')
 SIZE=$(wc -c < "$OUT/build/$NAME" | tr -d ' ')
 VERSION=$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["version"])' "$ROOT/module.toml")
-STAGE="$OUT/jobs/cloudflared/$VERSION"
+STAGE="$OUT/job/cloudflared/$VERSION"
 mkdir -p "$STAGE"
 cp "$OUT/build/$NAME" "$STAGE/$SHA.elf"
 
@@ -34,7 +34,7 @@ entry = {
     "required_services": meta.get("required_services", []),
     "dependencies": [],
     "artifact": {
-        "path": f'{meta["type"]}s/{meta["id"]}/{meta["version"]}/{sha}.elf',
+        "path": f'{meta["type"]}/{meta["id"]}/{meta["version"]}/{sha}.elf',
         "size": size,
         "sha256": sha,
     },
