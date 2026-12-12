@@ -5,3 +5,4 @@ test-http1
 *.dSYM/
 *.o
 test-compat
+build/
