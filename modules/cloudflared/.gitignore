@@ -8,3 +8,4 @@ test-compat
 build/
 test-token
 test-ws
+test-tunnel-stream
