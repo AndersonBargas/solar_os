@@ -157,6 +157,29 @@ void util_random_bytes(uint8_t *out, size_t length)
 #endif
 }
 
+int util_json_uint32(const char *json, const char *key, uint32_t *out)
+{
+    if (!json || !key || !out) return -1;
+    char pattern[48];
+    const int length = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    if (length < 0 || (size_t)length >= sizeof(pattern)) return -1;
+    const char *cursor = strstr(json, pattern);
+    if (!cursor) return -1;
+    cursor += (size_t)length;
+    while (*cursor == ' ' || *cursor == '\t') cursor++;
+    if (*cursor != ':') return -1;
+    cursor++;
+    while (*cursor == ' ' || *cursor == '\t') cursor++;
+    if (*cursor < '0' || *cursor > '9') return -1;
+    uint32_t value = 0;
+    while (*cursor >= '0' && *cursor <= '9') {
+        value = value * 10U + (uint32_t)(*cursor - '0');
+        cursor++;
+    }
+    *out = value;
+    return 0;
+}
+
 int util_parse_tunnel_token(const char *token, rpc_credentials *credentials)
 {
     if (!token || !credentials) return -1;

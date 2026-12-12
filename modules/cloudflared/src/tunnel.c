@@ -119,6 +119,31 @@ static int websocket_open_callback(void *user, int32_t stream_id,
     return 0;
 }
 
+static void h2_configuration_callback(void *user, int32_t stream_id,
+                                      const uint8_t *data, size_t length)
+{
+    tunnel *tunnel = user;
+    uint32_t version = 0;
+    if (data && length > 0U) {
+        const size_t copy = length < sizeof(tunnel->config_request) - 1U ?
+            length : sizeof(tunnel->config_request) - 1U;
+        memcpy(tunnel->config_request, data, copy);
+        tunnel->config_request[copy] = 0;
+        (void)util_json_uint32(tunnel->config_request, "version", &version);
+    }
+    const int written = snprintf(tunnel->config_response,
+                                 sizeof(tunnel->config_response),
+                                 "{\"latestAppliedVersion\":%u}",
+                                 (unsigned)version);
+    if (written <= 0) return;
+    const h2_header headers[] = {{"content-type", "application/json"}};
+    if (h2_submit_response(&tunnel->h2, stream_id, 200, headers, 1,
+                           (const uint8_t *)tunnel->config_response,
+                           (size_t)written) != 0) {
+        tunnel_log(tunnel, "configuration response failed");
+    }
+}
+
 static void h2_websocket_start_callback(void *user, int32_t stream_id,
                                         const h2_request *request)
 {
@@ -401,6 +426,7 @@ int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
     config.on_request = h2_request_callback;
     config.on_control_start = h2_control_start_callback;
     config.on_control_data = h2_control_data_callback;
+    config.on_configuration = h2_configuration_callback;
     config.on_websocket_start = h2_websocket_start_callback;
     config.on_websocket_data = h2_websocket_data_callback;
     config.on_websocket_close = h2_websocket_close_callback;

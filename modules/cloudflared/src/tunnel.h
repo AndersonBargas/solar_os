@@ -64,6 +64,8 @@ typedef struct {
     bool stopped;
     tunnel_response_slot responses[H2_MAX_STREAMS];
     tunnel_websocket_slot websockets[H2_MAX_STREAMS];
+    char config_request[4096];
+    char config_response[64];
 } tunnel;
 
 void tunnel_reset(tunnel *tunnel);

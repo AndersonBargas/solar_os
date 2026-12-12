@@ -37,6 +37,8 @@ typedef struct {
                        const uint8_t *body, size_t body_length);
     void (*on_control_start)(void *user, int32_t stream_id);
     void (*on_control_data)(void *user, const uint8_t *data, size_t length);
+    void (*on_configuration)(void *user, int32_t stream_id,
+                             const uint8_t *data, size_t length);
     void (*on_websocket_start)(void *user, int32_t stream_id, const h2_request *request);
     void (*on_websocket_data)(void *user, int32_t stream_id, const uint8_t *data, size_t length);
     void (*on_websocket_close)(void *user, int32_t stream_id);
@@ -52,6 +54,7 @@ typedef struct {
     bool response_headers_sent;
     bool response_end_sent;
     bool websocket;
+    bool configuration;
     bool websocket_close_requested;
     bool websocket_close_sent;
     uint32_t send_window;

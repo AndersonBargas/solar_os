@@ -361,6 +361,18 @@ static bool is_websocket_request(const hpack_list *headers)
     return false;
 }
 
+static bool is_configuration_request(const hpack_list *headers)
+{
+    for (size_t i = 0; i < headers->count; i++) {
+        if (strcmp(headers->fields[i].name,
+                   "cf-cloudflared-proxy-connection-upgrade") == 0 &&
+            strcmp(headers->fields[i].value, "update-configuration") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool is_control_request(const hpack_list *headers)
 {
     for (size_t i = 0; i < headers->count; i++) {
@@ -384,6 +396,14 @@ static int process_headers(h2_conn *connection, int32_t stream_id, bool end_stre
                      connection->header_length, &connection->current_headers,
                      NULL, 0) != 0) {
         return -1;
+    }
+    if (is_configuration_request(&connection->current_headers)) {
+        stream->configuration = true;
+        if (end_stream && connection->config.on_configuration) {
+            connection->config.on_configuration(connection->config.user, stream_id,
+                                                stream->body, 0);
+        }
+        return 0;
     }
     if (is_websocket_request(&connection->current_headers)) {
         stream->websocket = true;
@@ -429,6 +449,24 @@ static int process_data(h2_conn *connection, int32_t stream_id, uint8_t flags,
     const size_t data_length = length - offset;
     (void)send_window_update(connection, 0, (uint32_t)flow_length);
     (void)send_window_update(connection, stream_id, (uint32_t)flow_length);
+    if (stream->configuration) {
+        if (data_length > 0U) {
+            if (stream->body_length + data_length > sizeof(stream->body)) {
+                stream->body_overflow = true;
+            } else {
+                memcpy(stream->body + stream->body_length, data, data_length);
+                stream->body_length += data_length;
+            }
+        }
+        if (flags & FLAG_END_STREAM) {
+            stream->request_complete = true;
+            if (connection->config.on_configuration) {
+                connection->config.on_configuration(connection->config.user, stream_id,
+                                                    stream->body, stream->body_length);
+            }
+        }
+        return 0;
+    }
     if (stream->control) {
         if (data_length > 0U && connection->config.on_control_data) {
             connection->config.on_control_data(connection->config.user, data, data_length);
