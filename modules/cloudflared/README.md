@@ -43,7 +43,16 @@ python3 scripts/build_native_component.py \
 
 The artifact is `solaros_cloudflared.job.elf`. The host-side protocol tests,
 `scripts/minimal-e2e.sh` and `scripts/websocket-e2e.sh` live in this
-directory; they are not part of the device ELF.
+directory; they are not part of the device ELF. Run both end-to-end scripts
+against real quick tunnels:
+
+```sh
+./scripts/minimal-e2e.sh
+./scripts/websocket-e2e.sh
+```
+
+The WebSocket test starts a local echo server and checks a `wss://` upgrade and
+two echoed messages through the edge.
 
 `scripts/package.sh` builds the ELF, lays it out as
 `jobs/cloudflared/<version>/<sha256>.elf`, and emits a catalog entry with the
