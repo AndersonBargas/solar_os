@@ -56,6 +56,19 @@ static void h2_request_callback(void *user, int32_t stream_id, const h2_request 
     snprintf(detail, sizeof(detail), "request %s %s", request->method, request->path);
     tunnel_log(tunnel, detail);
 
+    for (size_t i = 0; i < request->headers->count; i++) {
+        if (strcmp(request->headers->fields[i].name,
+                   "cf-cloudflared-proxy-connection-upgrade") == 0 &&
+            strcmp(request->headers->fields[i].value, "websocket") == 0) {
+            const uint8_t *text = (const uint8_t *)"websocket is not implemented\n";
+            const h2_header headers[] = {{"content-type", "text/plain"}};
+            tunnel_log(tunnel, "websocket upgrade rejected");
+            (void)h2_submit_response(&tunnel->h2, stream_id, 501, headers, 1,
+                                     text, strlen((const char *)text));
+            return;
+        }
+    }
+
     if (request->body_overflow) {
         const uint8_t *text = (const uint8_t *)"request body too large\n";
         const h2_header headers[] = {{"content-type", "text/plain"}};
