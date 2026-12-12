@@ -91,6 +91,19 @@ static int append_serialized(char *buffer, size_t capacity, size_t *length,
     return 0;
 }
 
+static bool forward_request_header(const char *name)
+{
+    static const char *const allowed[] = {
+        "accept", "accept-language", "authorization", "cache-control",
+        "content-type", "cookie", "if-modified-since", "if-none-match",
+        "if-range", "origin", "pragma", "range", "referer", "user-agent",
+    };
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
+        if (strcasecmp(name, allowed[i]) == 0) return true;
+    }
+    return false;
+}
+
 static int append_decoded_request_headers(char *buffer, size_t capacity, size_t *length,
                                           const char *serialized)
 {
@@ -113,7 +126,7 @@ static int append_decoded_request_headers(char *buffer, size_t capacity, size_t 
         }
         name[name_length] = 0;
         value[value_length] = 0;
-        if (name_length == 0U || strcasecmp((const char *)name, "host") == 0) continue;
+        if (name_length == 0U || !forward_request_header((const char *)name)) continue;
         if (append_header(buffer, capacity, length, (const char *)name,
                           (const char *)value) != 0) {
             return -1;
@@ -224,14 +237,21 @@ int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
     } else {
         for (size_t i = 0; i < request->headers->count; i++) {
             const char *name = request->headers->fields[i].name;
-            if (name[0] == ':' || strncasecmp(name, "cf-", 3) == 0 ||
-                strcasecmp(name, "host") == 0) {
+            if (name[0] == ':' || !forward_request_header(name)) {
                 continue;
             }
             if (append_header(out, HTTP1_MAX_REQUEST, &length, name,
                               request->headers->fields[i].value) != 0) {
                 return -1;
             }
+        }
+    }
+    if (body_length > 0U) {
+        char content_length[32];
+        const int written = snprintf(content_length, sizeof(content_length),
+                                     "Content-Length: %zu\r\n", body_length);
+        if (written <= 0 || append(out, HTTP1_MAX_REQUEST, &length, content_length) != 0) {
+            return -1;
         }
     }
     if (append(out, HTTP1_MAX_REQUEST, &length, "Connection: close\r\n\r\n") != 0) return -1;
