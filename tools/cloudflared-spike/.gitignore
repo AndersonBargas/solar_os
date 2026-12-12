@@ -1,0 +1,7 @@
+.deps/
+*.o
+cloudflared-spike
+test-capnp
+test-rpc
+*.dSYM/
+*.body
