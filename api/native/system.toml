@@ -4873,5 +4873,5 @@ reason = "The reticulum command validates LXMF destination hashes through its fi
 review = "a7dad13b5c1ac6371ae7a3f9235ad7e36e588e236f242f3bb078c5ad4d7c8061"
 
 [internal.solar_os_port_flush]
-reason = "Shell and TUI code flush port-backed output at frame boundaries. The optional port callback drains transport-buffered output without changing the public stream API; drivers without buffers accept it as a no-op."
+reason = "Shell and TUI paths flush port-backed output at frame and prompt boundaries. Terminal identity and size probes flush before waiting for a reply. The optional port flush callback drains transport-buffered output without changing the public stream API; ports with a NULL flush callback treat the operation as a no-op."
 review = "090b3ebc74cfec3e397c8de9b204d5027a089299b928e9ba5981ddcefbb854fd"
