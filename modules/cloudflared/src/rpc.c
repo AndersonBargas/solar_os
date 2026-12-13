@@ -60,7 +60,7 @@ int rpc_build_register(uint8_t *out, size_t capacity, size_t *out_length,
         credentials->tunnel_secret_len > sizeof(credentials->tunnel_secret) ||
         !out || !out_length) return -1;
 
-    uint8_t body[16384] __attribute__((aligned(8)));
+    static uint8_t body[4096] __attribute__((aligned(8)));
     cp_builder builder;
     cpb_init(&builder, body, sizeof(body));
 

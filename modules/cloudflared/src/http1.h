@@ -17,8 +17,26 @@ typedef struct {
     void (*free)(void *user, void *pointer);
 } http1_io;
 
+typedef struct http1_stream http1_stream;
+
+const char *http1_last_error(void);
 int http1_fetch(const http1_io *io, uint16_t port, const h2_request *request,
                 const uint8_t *body, size_t body_length,
                 tunnel_origin_response *response);
+
+/* Streaming origin client. open() sends the request and reads only the
+ * response headers; the body is pulled with read() until done. close()
+ * releases the stream. */
+http1_stream *http1_stream_open(const http1_io *io, uint16_t port,
+                                const h2_request *request,
+                                const uint8_t *body, size_t body_length,
+                                tunnel_origin_response *response);
+int http1_stream_read(http1_stream *stream, void *data, size_t capacity,
+                      size_t *length, bool *done);
+http1_stream *http1_stream_open_upload(const http1_io *io, uint16_t port,
+                                       const h2_request *request);
+int http1_stream_write(http1_stream *stream, const uint8_t *data, size_t length);
+int http1_stream_finish(http1_stream *stream, tunnel_origin_response *response);
+void http1_stream_close(http1_stream *stream);
 
 #endif

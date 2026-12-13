@@ -4,3 +4,10 @@ test-h2
 test-http1
 *.dSYM/
 *.o
+test-compat
+build/
+test-token
+test-ws
+test-tunnel-stream
+third_party/bearssl/libbearssl.a
+third_party/bearssl/build/

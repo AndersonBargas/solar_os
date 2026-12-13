@@ -1,0 +1,60 @@
+schema_version = 2
+type = "job"
+id = "cloudflared"
+name = "Cloudflare Tunnel"
+version = "0.5.4"
+description = "Expose one local HTTP/WebSocket port through a Cloudflare quick or named tunnel."
+target = "esp32s3"
+native_abi = 1
+lifecycle_abi = 1
+minimum_host_api_size = 20
+required_capabilities = ["psram", "wifi"]
+required_services = [
+    { name = "net", abi = 1, minimum_struct_size = 76 },
+    { name = "thread", abi = 1, minimum_struct_size = 64 },
+    { name = "memory", abi = 1, minimum_struct_size = 64 },
+    { name = "crypto", abi = 1, minimum_struct_size = 36 },
+    { name = "clock", abi = 1, minimum_struct_size = 28 },
+    { name = "libc", abi = 1, minimum_struct_size = 12 },
+    { name = "time", abi = 1, minimum_struct_size = 16 },
+]
+artifact = "solaros_cloudflared.job.elf"
+
+[build]
+entry = "solaros_cloudflared_entry"
+sources = [
+    "src/job.c",
+    "src/device.c",
+    "src/tunnel.c",
+    "src/h2.c",
+    "src/hpack.c",
+    "src/http1.c",
+    "src/ws.c",
+    "src/capnp.c",
+    "src/rpc.c",
+    "src/util.c",
+    "src/compat.c",
+    "src/runtime.c",
+    "src/tls_client.c",
+]
+include_dirs = ["src", "third_party/bearssl/inc", "third_party/bearssl/src"]
+archives = ["third_party/bearssl/libbearssl.a"]
+
+[build.defines]
+CLOUDFLARED_DEVICE = "1"
+_GNU_SOURCE = "1"
+strcmp = "cf_strcmp"
+strncmp = "cf_strncmp"
+strcasecmp = "cf_strcasecmp"
+strncasecmp = "cf_strncasecmp"
+strcpy = "cf_strcpy"
+strncpy = "cf_strncpy"
+strchr = "cf_strchr"
+strrchr = "cf_strrchr"
+strstr = "cf_strstr"
+strtok_r = "cf_strtok_r"
+snprintf = "cf_snprintf"
+vsnprintf = "cf_vsnprintf"
+atoi = "cf_atoi"
+strtoul = "cf_strtoul"
+memchr = "cf_memchr"

@@ -1,11 +1,13 @@
 #include "util.h"
 
 #include <ctype.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef CLOUDFLARED_DEVICE
+#include <fcntl.h>
 #include <unistd.h>
+#endif
 
 static int b64_value(unsigned char ch, bool url_safe)
 {
@@ -124,9 +126,20 @@ int util_json_string(const char *json, const char *key, char *out, size_t capaci
     return 0;
 }
 
+static util_random_fn random_source;
+
+void util_set_random_source(util_random_fn source)
+{
+    random_source = source;
+}
+
 void util_random_bytes(uint8_t *out, size_t length)
 {
     if (!out || length == 0U) return;
+    if (random_source && random_source(out, length) == 0) return;
+#ifdef CLOUDFLARED_DEVICE
+    memset(out, 0, length);
+#else
     const int fd = open("/dev/urandom", O_RDONLY);
     if (fd >= 0) {
         size_t offset = 0;
@@ -141,6 +154,64 @@ void util_random_bytes(uint8_t *out, size_t length)
     for (size_t i = 0; i < length; i++) {
         out[i] = (uint8_t)(rand() & 0xff);
     }
+#endif
+}
+
+int util_json_uint32(const char *json, const char *key, uint32_t *out)
+{
+    if (!json || !key || !out) return -1;
+    char pattern[48];
+    const int length = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    if (length < 0 || (size_t)length >= sizeof(pattern)) return -1;
+    const char *cursor = strstr(json, pattern);
+    if (!cursor) return -1;
+    cursor += (size_t)length;
+    while (*cursor == ' ' || *cursor == '\t') cursor++;
+    if (*cursor != ':') return -1;
+    cursor++;
+    while (*cursor == ' ' || *cursor == '\t') cursor++;
+    if (*cursor < '0' || *cursor > '9') return -1;
+    uint32_t value = 0;
+    while (*cursor >= '0' && *cursor <= '9') {
+        value = value * 10U + (uint32_t)(*cursor - '0');
+        cursor++;
+    }
+    *out = value;
+    return 0;
+}
+
+int util_parse_tunnel_token(const char *token, rpc_credentials *credentials)
+{
+    if (!token || !credentials) return -1;
+    uint8_t decoded[1024];
+    size_t length = 0;
+    if (util_base64_decode(token, strlen(token), decoded, sizeof(decoded) - 1U,
+                           &length, true) != 0 || length == 0U) {
+        return -1;
+    }
+    decoded[length] = 0;
+    char account[64];
+    char secret[128];
+    char id[64];
+    const int fields = util_json_string((const char *)decoded, "a", account,
+                                        sizeof(account)) == 0 &&
+                       util_json_string((const char *)decoded, "s", secret,
+                                        sizeof(secret)) == 0 &&
+                       util_json_string((const char *)decoded, "t", id,
+                                        sizeof(id)) == 0
+                           ? 0 : -1;
+    memset(decoded, 0, sizeof(decoded));
+    if (fields != 0) return -1;
+    if (util_uuid_parse(id, credentials->tunnel_id) != 0) return -1;
+    size_t secret_length = 0;
+    if (util_base64_decode(secret, strlen(secret), credentials->tunnel_secret,
+                           sizeof(credentials->tunnel_secret), &secret_length,
+                           false) != 0 || secret_length == 0U) {
+        return -1;
+    }
+    credentials->tunnel_secret_len = secret_length;
+    snprintf(credentials->account_tag, sizeof(credentials->account_tag), "%s", account);
+    return 0;
 }
 
 void util_hex(const uint8_t *data, size_t length, char *out, size_t capacity)
