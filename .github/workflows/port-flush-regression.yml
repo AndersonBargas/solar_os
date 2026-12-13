@@ -38,6 +38,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev zlib1g-dev
 
+      - name: Provide POSIX strnlen for strict C11 host fixtures
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-include"
+          cat > "$RUNNER_TEMP/ci-include/string.h" <<'EOF'
+          #pragma once
+          #include_next <string.h>
+          extern size_t strnlen(const char *s, size_t maxlen);
+          EOF
+          echo "CPATH=$RUNNER_TEMP/ci-include${CPATH:+:$CPATH}" >> "$GITHUB_ENV"
+
       - name: Run focused port regression
         shell: bash
         run: |
