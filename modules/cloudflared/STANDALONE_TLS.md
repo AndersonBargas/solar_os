@@ -28,7 +28,7 @@ independently of the TCP address.
 The ELF was built against `e45beefe^` (the commit before the custom-CA ABI):
 
 - artifact: `job/cloudflared/0.5.4/...elf`
-- size: 195 KB (194,784 bytes)
+- size: 202,080 bytes with the diagnostic TLS preflight (194,784 bytes without it)
 - imports: `memcmp`, `memcpy`, `memmove`, `memset`, `strlen`,
   `solar_os_native_job_host_v1`
 - `tls_connect_ca`: absent
