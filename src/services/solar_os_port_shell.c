@@ -115,9 +115,9 @@ static TaskHandle_t port_shell_reserved_task;
 static port_shell_state_t *port_shell_reserved_state;
 static bool port_shell_reserved_initializing;
 
-static void port_shell_process_requests(port_shell_state_t *state);
+static bool port_shell_process_requests(port_shell_state_t *state);
 static void port_shell_run(port_shell_state_t *state);
-static void port_shell_process_app_operations(port_shell_state_t *state);
+static bool port_shell_process_app_operations(port_shell_state_t *state);
 static esp_err_t port_app_foreground(port_shell_state_t *state,
                                      uint8_t session_id);
 static esp_err_t port_app_close(port_shell_state_t *state,
@@ -938,7 +938,7 @@ static bool port_shell_emit_event(port_shell_state_t *state,
         solar_os_shell_io_writeln(solar_os_shell_session_io(state->session),
                                   "suspend is only available from the display shell");
     }
-    port_shell_process_requests(state);
+    (void)port_shell_process_requests(state);
     return !port_shell_should_stop(state);
 }
 
@@ -986,10 +986,10 @@ static bool port_shell_feed_byte(port_shell_state_t *state, uint8_t byte)
     return port_shell_emit_event(state, &event);
 }
 
-static void port_shell_send_tick(port_shell_state_t *state, uint32_t now_ms)
+static bool port_shell_send_tick(port_shell_state_t *state, uint32_t now_ms)
 {
     if (state == NULL || state->session == NULL) {
-        return;
+        return false;
     }
 
     const solar_os_app_t *foreground_app = port_shell_foreground_app(state);
@@ -1007,7 +1007,7 @@ static void port_shell_send_tick(port_shell_state_t *state, uint32_t now_ms)
                            PORT_SHELL_TICK_MS,
                            SOLAR_OS_TICK_DEADLINE_DEFAULT_MS,
                            now_ms)) {
-        return;
+        return false;
     }
 
     const solar_os_event_t event = {
@@ -1015,10 +1015,11 @@ static void port_shell_send_tick(port_shell_state_t *state, uint32_t now_ms)
         .data.tick_ms = now_ms,
     };
     const int64_t started_us = solar_os_tick_begin();
+    bool handled = false;
     if (foreground_app != NULL && foreground_app->event != NULL) {
-        (void)solar_os_app_event(foreground_app, &state->ctx, &event);
+        handled = solar_os_app_event(foreground_app, &state->ctx, &event);
     } else {
-        (void)solar_os_shell_session_event(&state->ctx, state->session, &event);
+        handled = solar_os_shell_session_event(&state->ctx, state->session, &event);
     }
     const bool missed = solar_os_tick_end(&state->tick_stats, started_us);
     if (state->active_app_session != NULL) {
@@ -1036,6 +1037,9 @@ static void port_shell_send_tick(port_shell_state_t *state, uint32_t now_ms)
                       state->tick_stats.deadline_ms,
                       state->tick_stats.deadline_miss_count);
     }
+    /* App ticks own their frame/output boundaries. Only a shell tick that
+     * actually handled asynchronous work is a checkpoint candidate. */
+    return foreground_app == NULL && handled;
 }
 
 static uint32_t port_shell_read_timeout_ms(port_shell_state_t *state)
@@ -1087,10 +1091,10 @@ static void port_shell_return_to_shell(port_shell_state_t *state)
     (void)port_app_close(state, active_id, true, true, true);
 }
 
-static void port_shell_process_requests(port_shell_state_t *state)
+static bool port_shell_process_requests(port_shell_state_t *state)
 {
     if (state == NULL || state->session == NULL) {
-        return;
+        return false;
     }
 
     if (solar_os_context_take_exit_request(&state->ctx)) {
@@ -1103,12 +1107,12 @@ static void port_shell_process_requests(port_shell_state_t *state)
             }
             portEXIT_CRITICAL(&port_shells_lock);
         }
-        return;
+        return true;
     }
 
     const solar_os_app_t *requested_app = solar_os_context_take_launch_request(&state->ctx);
     if (requested_app == NULL) {
-        return;
+        return false;
     }
     const solar_os_launch_policy_t policy =
         solar_os_context_take_launch_policy(&state->ctx);
@@ -1120,6 +1124,7 @@ static void port_shell_process_requests(port_shell_state_t *state)
             solar_os_shell_session_prompt(&state->ctx, state->session);
         }
     }
+    return true;
 }
 
 static void port_shell_cleanup(port_shell_state_t *state, uint32_t generation)
@@ -1266,8 +1271,15 @@ static void port_shell_run(port_shell_state_t *state)
 
     while (!port_shell_should_stop(state)) {
         port_shell_apply_dimensions(state);
-        port_shell_process_app_operations(state);
+        const bool pre_app_activity =
+            port_shell_process_app_operations(state);
+        if (pre_app_activity && port_shell_foreground_app(state) == NULL) {
+            /* A queued foreground/close request may have written a prompt
+             * before this iteration blocks in read(). */
+            (void)solar_os_shell_io_flush(io);
+        }
 
+        const bool had_app = port_shell_foreground_app(state) != NULL;
         size_t read_len = 0;
         err = solar_os_port_read(&state->port,
                                                  buffer,
@@ -1275,6 +1287,7 @@ static void port_shell_run(port_shell_state_t *state)
                                                  port_shell_read_timeout_ms(state),
                                                  &read_len);
         const uint32_t now_ms = port_shell_now_ms();
+        bool input_activity = read_len > 0;
         if (err == ESP_OK && read_len > 0) {
             for (size_t i = 0; i < read_len; i++) {
                 if (!port_shell_feed_byte(state, buffer[i])) {
@@ -1286,16 +1299,32 @@ static void port_shell_run(port_shell_state_t *state)
             state->last_error = err;
         }
 
+        bool escape_activity = false;
         if (solar_os_vt100_input_pending(&state->input) &&
             (uint32_t)(now_ms - last_input_ms) >= PORT_SHELL_ESC_FLUSH_MS) {
+            /* The decoder may emit ESC and the shell may clear/redraw input.
+             * Its return value means "continue processing", not "wrote". */
             (void)solar_os_vt100_input_flush(&state->input, port_shell_emit_char, state);
+            escape_activity = true;
         }
-        port_shell_process_requests(state);
-        port_shell_process_app_operations(state);
+        bool request_activity = port_shell_process_requests(state);
+        bool app_activity = port_shell_process_app_operations(state);
 
-        port_shell_send_tick(state, now_ms);
-        port_shell_process_requests(state);
-        port_shell_process_app_operations(state);
+        const bool tick_activity = port_shell_send_tick(state, now_ms);
+        request_activity |= port_shell_process_requests(state);
+        app_activity |= port_shell_process_app_operations(state);
+
+        /* Shell ownership is decided by the whole batch. If an app was
+         * foreground at entry, or became foreground during the batch, its
+         * frame contract owns the output. A batch that starts and ends in the
+         * shell is the line-editing/async shell path. */
+        const bool shell_owns_output =
+            !had_app && port_shell_foreground_app(state) == NULL;
+        if (shell_owns_output &&
+            (input_activity || escape_activity || request_activity ||
+             app_activity || tick_activity)) {
+            (void)solar_os_shell_io_flush(io);
+        }
 
         /* Stream ports may return immediately even with a read timeout, and
          * disconnected ports can keep returning an error. Give the idle task
@@ -1495,13 +1524,15 @@ static esp_err_t port_app_submit(port_shell_state_t *state,
     return result;
 }
 
-static void port_shell_process_app_operations(port_shell_state_t *state)
+static bool port_shell_process_app_operations(port_shell_state_t *state)
 {
     if (state == NULL || state->app_operations == NULL) {
-        return;
+        return false;
     }
+    bool handled = false;
     port_app_operation_request_t *request = NULL;
     while (xQueueReceive(state->app_operations, &request, 0) == pdTRUE) {
+        handled = true;
         if (request == NULL) {
             continue;
         }
@@ -1515,6 +1546,7 @@ static void port_shell_process_app_operations(port_shell_state_t *state)
                                false);
         (void)xSemaphoreGive(request->complete);
     }
+    return handled;
 }
 
 static port_shell_state_t *port_shell_alloc_locked(void)
