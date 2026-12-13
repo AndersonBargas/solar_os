@@ -11,6 +11,7 @@
 #include <sys/select.h>
 #include <unistd.h>
 
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
@@ -44,6 +45,9 @@
 #define TELNETD_MIN_ROWS 8U
 #define TELNETD_MAX_COLS 300U
 #define TELNETD_MAX_ROWS 120U
+
+#define TELNETD_EXP_TX_MAX 4096U
+#define TELNETD_EXP_TAG "telnet-exp"
 
 #define TELNET_IAC 255U
 #define TELNET_DONT 254U
@@ -109,6 +113,28 @@ typedef struct {
     uint16_t cols;
     uint16_t rows;
     size_t pending_len;
+    uint8_t exp_tx[TELNETD_EXP_TX_MAX];
+    uint8_t exp_send[TELNETD_EXP_TX_MAX];
+    size_t exp_tx_len;
+    bool exp_send_busy;
+    uint32_t exp_write_calls;
+    uint32_t exp_write_bytes;
+    uint32_t exp_write_drops;
+    uint32_t exp_da_requests;
+    uint32_t exp_dsr_requests;
+    uint32_t exp_flush_calls;
+    uint32_t exp_flush_ok;
+    uint32_t exp_flush_empty;
+    uint32_t exp_flush_timeout;
+    uint32_t exp_flush_fail;
+    uint32_t exp_tx_bytes;
+    uint32_t exp_read_calls;
+    uint32_t exp_read_timeouts;
+    uint32_t exp_close_calls;
+    uint32_t exp_close_while_flush;
+    uint32_t exp_flush_active;
+    uint32_t exp_flush_max_active;
+    uint32_t exp_naws_ignored;
     uint32_t connection_count;
     uint32_t rejected_count;
     uint32_t auth_failure_count;
@@ -121,6 +147,7 @@ static telnetd_job_state_t telnetd_job = {
     .last_error = ESP_OK,
 };
 static portMUX_TYPE telnetd_lock = portMUX_INITIALIZER_UNLOCKED;
+static portMUX_TYPE telnetd_exp_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static bool telnetd_should_stop(void)
 {
@@ -218,21 +245,13 @@ static void telnetd_negotiate(void)
 
 static void telnetd_update_dimensions(uint16_t cols, uint16_t rows)
 {
-    if (cols < TELNETD_MIN_COLS || rows < TELNETD_MIN_ROWS ||
-        cols > TELNETD_MAX_COLS || rows > TELNETD_MAX_ROWS) {
-        return;
-    }
-
-    uint8_t session_id = 0;
-    portENTER_CRITICAL(&telnetd_lock);
-    telnetd_job.cols = cols;
-    telnetd_job.rows = rows;
-    session_id = telnetd_job.session_id;
-    portEXIT_CRITICAL(&telnetd_lock);
-
-    if (session_id != 0) {
-        (void)solar_os_port_shell_set_dimensions(session_id, cols, rows);
-    }
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    ++telnetd_job.exp_naws_ignored;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+    SOLAR_OS_LOGI(TELNETD_EXP_TAG,
+                  "NAWS ignored cols=%u rows=%u; ANSI size probe is authoritative",
+                  (unsigned)cols,
+                  (unsigned)rows);
 }
 
 static void telnetd_handle_subnegotiation(void)
@@ -481,6 +500,165 @@ static void telnetd_pending_append(const uint8_t *data, size_t len)
     telnetd_job.pending_len += count;
 }
 
+static void telnetd_exp_set_send_timeout(int fd, uint32_t timeout_ms)
+{
+    struct timeval timeout = {
+        .tv_sec = (time_t)(timeout_ms / 1000U),
+        .tv_usec = (suseconds_t)((timeout_ms % 1000U) * 1000U),
+    };
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+}
+
+static esp_err_t telnetd_exp_send_bytes(int fd,
+                                        const uint8_t *data,
+                                        size_t len,
+                                        uint32_t timeout_ms,
+                                        size_t *sent_out)
+{
+    size_t sent = 0;
+    if (sent_out != NULL) {
+        *sent_out = 0;
+    }
+    if (fd < 0 || (data == NULL && len > 0)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const int64_t deadline_us = timeout_ms > 0 ?
+        esp_timer_get_time() + ((int64_t)timeout_ms * 1000) : 0;
+    while (sent < len) {
+        int flags = 0;
+        if (timeout_ms == 0) {
+            flags = MSG_DONTWAIT;
+        } else {
+            const int64_t remaining_us = deadline_us - esp_timer_get_time();
+            if (remaining_us <= 0) {
+                if (sent_out != NULL) {
+                    *sent_out = sent;
+                }
+                return ESP_ERR_TIMEOUT;
+            }
+            uint32_t wait_ms = (uint32_t)((remaining_us + 999) / 1000);
+            if (wait_ms == 0) {
+                wait_ms = 1;
+            }
+            telnetd_exp_set_send_timeout(fd, wait_ms);
+        }
+
+        const ssize_t result = send(fd, data + sent, len - sent, flags);
+        if (result > 0) {
+            sent += (size_t)result;
+            continue;
+        }
+        if (result < 0 && errno == EINTR) {
+            continue;
+        }
+        if (sent_out != NULL) {
+            *sent_out = sent;
+        }
+        if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        telnetd_mark_disconnected(fd);
+        return ESP_FAIL;
+    }
+
+    if (sent_out != NULL) {
+        *sent_out = sent;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t telnetd_port_flush(void *user, uint32_t timeout_ms)
+{
+    (void)user;
+    uint32_t flush_number = 0;
+    uint32_t da_requests = 0;
+    uint32_t dsr_requests = 0;
+    uint32_t active = 0;
+    uint32_t tx_bytes = 0;
+    size_t queued = 0;
+    size_t sent = 0;
+
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    flush_number = ++telnetd_job.exp_flush_calls;
+    if (telnetd_job.exp_send_busy) {
+        portEXIT_CRITICAL(&telnetd_exp_lock);
+        SOLAR_OS_LOGW(TELNETD_EXP_TAG,
+                      "flush=%" PRIu32 " rejected: another flush is active",
+                      flush_number);
+        return ESP_ERR_INVALID_STATE;
+    }
+    queued = telnetd_job.exp_tx_len;
+    if (queued == 0) {
+        ++telnetd_job.exp_flush_empty;
+        portEXIT_CRITICAL(&telnetd_exp_lock);
+        return ESP_OK;
+    }
+    memcpy(telnetd_job.exp_send, telnetd_job.exp_tx, queued);
+    telnetd_job.exp_tx_len = 0;
+    telnetd_job.exp_send_busy = true;
+    ++telnetd_job.exp_flush_active;
+    if (telnetd_job.exp_flush_active > telnetd_job.exp_flush_max_active) {
+        telnetd_job.exp_flush_max_active = telnetd_job.exp_flush_active;
+    }
+    da_requests = telnetd_job.exp_da_requests;
+    dsr_requests = telnetd_job.exp_dsr_requests;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+
+    const int fd = telnetd_client_fd();
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (fd >= 0) {
+        err = telnetd_exp_send_bytes(fd,
+                                     telnetd_job.exp_send,
+                                     queued,
+                                     timeout_ms,
+                                     &sent);
+    }
+
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    telnetd_job.exp_send_busy = false;
+    --telnetd_job.exp_flush_active;
+    if (err == ESP_OK) {
+        ++telnetd_job.exp_flush_ok;
+        telnetd_job.exp_tx_bytes += (uint32_t)sent;
+    } else {
+        if (err == ESP_ERR_TIMEOUT) {
+            ++telnetd_job.exp_flush_timeout;
+        } else {
+            ++telnetd_job.exp_flush_fail;
+        }
+        const size_t remaining = queued - sent;
+        if (remaining > 0 &&
+            remaining + telnetd_job.exp_tx_len <= sizeof(telnetd_job.exp_tx)) {
+            memmove(telnetd_job.exp_tx + remaining,
+                    telnetd_job.exp_tx,
+                    telnetd_job.exp_tx_len);
+            memcpy(telnetd_job.exp_tx, telnetd_job.exp_send + sent, remaining);
+            telnetd_job.exp_tx_len += remaining;
+        } else if (remaining > 0) {
+            telnetd_job.exp_write_drops += (uint32_t)remaining;
+        }
+    }
+    active = telnetd_job.exp_flush_active;
+    tx_bytes = telnetd_job.exp_tx_bytes;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+
+    SOLAR_OS_LOGI(TELNETD_EXP_TAG,
+                  "flush=%" PRIu32 " queued=%u sent=%u tx=%" PRIu32
+                  " queued-da=%" PRIu32 " queued-dsr=%" PRIu32
+                  " active=%" PRIu32
+                  " result=%s",
+                  flush_number,
+                  (unsigned)queued,
+                  (unsigned)sent,
+                  tx_bytes,
+                  da_requests,
+                  dsr_requests,
+                  active,
+                  esp_err_to_name(err));
+    return err;
+}
+
 static esp_err_t telnetd_port_read(void *user,
                                   uint8_t *data,
                                   size_t len,
@@ -495,12 +673,26 @@ static esp_err_t telnetd_port_read(void *user,
         return ESP_ERR_INVALID_ARG;
     }
 
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    ++telnetd_job.exp_read_calls;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+
     const size_t pending = telnetd_pending_take(data, len);
     if (pending > 0) {
         *read_len = pending;
         return ESP_OK;
     }
-    return telnetd_socket_read(data, len, timeout_ms, read_len);
+    const esp_err_t err = telnetd_socket_read(data, len, timeout_ms, read_len);
+    if (err == ESP_ERR_TIMEOUT) {
+        uint32_t timeouts = 0;
+        portENTER_CRITICAL(&telnetd_exp_lock);
+        timeouts = ++telnetd_job.exp_read_timeouts;
+        portEXIT_CRITICAL(&telnetd_exp_lock);
+        if (timeouts % 8U == 0U) {
+            SOLAR_OS_LOGI(TELNETD_EXP_TAG, "read-timeouts=%" PRIu32, timeouts);
+        }
+    }
+    return err;
 }
 
 static esp_err_t telnetd_port_write(void *user,
@@ -515,29 +707,43 @@ static esp_err_t telnetd_port_write(void *user,
     if (data == NULL && len > 0) {
         return ESP_ERR_INVALID_ARG;
     }
-
-    const int fd = telnetd_client_fd();
-    if (fd < 0) {
-        return ESP_ERR_INVALID_STATE;
+    if (len == 0) {
+        return ESP_OK;
     }
 
-    size_t start = 0;
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    ++telnetd_job.exp_write_calls;
+    telnetd_job.exp_write_bytes += (uint32_t)len;
+    for (size_t i = 0; i + 2U < len; i++) {
+        if (data[i] == 0x1bU && data[i + 1U] == '[') {
+            if (data[i + 2U] == 'c') {
+                ++telnetd_job.exp_da_requests;
+            } else if (data[i + 2U] == '6' &&
+                       i + 3U < len && data[i + 3U] == 'n') {
+                ++telnetd_job.exp_dsr_requests;
+            }
+        }
+    }
+    size_t needed = 0;
     for (size_t i = 0; i < len; i++) {
-        if (data[i] != TELNET_IAC) {
-            continue;
-        }
-        if (i > start && !telnetd_send_raw_fd(fd, data + start, i - start)) {
-            return ESP_FAIL;
-        }
-        const uint8_t escaped[] = {TELNET_IAC, TELNET_IAC};
-        if (!telnetd_send_raw_fd(fd, escaped, sizeof(escaped))) {
-            return ESP_FAIL;
-        }
-        start = i + 1U;
+        needed += data[i] == TELNET_IAC ? 2U : 1U;
     }
-    if (start < len && !telnetd_send_raw_fd(fd, data + start, len - start)) {
-        return ESP_FAIL;
+    if (needed > sizeof(telnetd_job.exp_tx) - telnetd_job.exp_tx_len) {
+        telnetd_job.exp_write_drops += (uint32_t)len;
+        portEXIT_CRITICAL(&telnetd_exp_lock);
+        SOLAR_OS_LOGW(TELNETD_EXP_TAG,
+                      "write rejected: queue full (%u bytes)",
+                      (unsigned)telnetd_job.exp_tx_len);
+        return ESP_ERR_NO_MEM;
     }
+    for (size_t i = 0; i < len; i++) {
+        telnetd_job.exp_tx[telnetd_job.exp_tx_len++] = data[i];
+        if (data[i] == TELNET_IAC) {
+            telnetd_job.exp_tx[telnetd_job.exp_tx_len++] = TELNET_IAC;
+        }
+    }
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+
     if (written != NULL) {
         *written = len;
     }
@@ -553,6 +759,57 @@ static esp_err_t telnetd_port_open(void *user)
 static esp_err_t telnetd_port_close(void *user)
 {
     (void)user;
+    uint32_t close_calls = 0;
+    uint32_t active = 0;
+    uint32_t close_while_flush = 0;
+    size_t queued = 0;
+    uint32_t writes = 0;
+    uint32_t flushes = 0;
+    uint32_t flush_timeouts = 0;
+    uint32_t flush_failures = 0;
+    uint32_t tx_bytes = 0;
+    uint32_t read_timeouts = 0;
+    uint32_t da_requests = 0;
+    uint32_t dsr_requests = 0;
+
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    close_calls = ++telnetd_job.exp_close_calls;
+    active = telnetd_job.exp_flush_active;
+    if (active > 0) {
+        ++telnetd_job.exp_close_while_flush;
+    }
+    close_while_flush = telnetd_job.exp_close_while_flush;
+    queued = telnetd_job.exp_tx_len;
+    telnetd_job.exp_tx_len = 0;
+    writes = telnetd_job.exp_write_calls;
+    flushes = telnetd_job.exp_flush_calls;
+    flush_timeouts = telnetd_job.exp_flush_timeout;
+    flush_failures = telnetd_job.exp_flush_fail;
+    tx_bytes = telnetd_job.exp_tx_bytes;
+    read_timeouts = telnetd_job.exp_read_timeouts;
+    da_requests = telnetd_job.exp_da_requests;
+    dsr_requests = telnetd_job.exp_dsr_requests;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+
+    SOLAR_OS_LOGI(TELNETD_EXP_TAG,
+                  "close=%" PRIu32 " active=%" PRIu32 " during-flush=%" PRIu32
+                  " queued=%u writes=%" PRIu32 " flushes=%" PRIu32
+                  " timeouts=%" PRIu32 " failures=%" PRIu32
+                  " tx=%" PRIu32 " read-timeouts=%" PRIu32
+                  " queued-da=%" PRIu32 " queued-dsr=%" PRIu32,
+                  close_calls,
+                  active,
+                  close_while_flush,
+                  (unsigned)queued,
+                  writes,
+                  flushes,
+                  flush_timeouts,
+                  flush_failures,
+                  tx_bytes,
+                  read_timeouts,
+                  da_requests,
+                  dsr_requests);
+
     const int fd = telnetd_client_fd();
     if (fd >= 0) {
         telnetd_mark_disconnected(fd);
@@ -569,6 +826,7 @@ static bool telnetd_register_port(void)
         .capabilities = SOLAR_OS_PORT_CAP_READ | SOLAR_OS_PORT_CAP_WRITE,
         .read = telnetd_port_read,
         .write = telnetd_port_write,
+        .flush = telnetd_port_flush,
         .open = telnetd_port_open,
         .close = telnetd_port_close,
         .user = &telnetd_job,
@@ -587,13 +845,15 @@ static bool telnetd_register_port(void)
 
 static solar_os_shell_terminal_profile_t telnetd_terminal_profile(void)
 {
+    /* Experiment: xterm/default selects AUTO so the ANSI identity probe runs.
+     * vt100 selects VT100 so the ANSI size probe runs even if identity fails. */
     if (strcmp(telnetd_job.payload->terminal_type, "dumb") == 0) {
         return SOLAR_OS_SHELL_TERMINAL_PROFILE_DUMB;
     }
-    if (strcmp(telnetd_job.payload->terminal_type, "ansi") == 0) {
-        return SOLAR_OS_SHELL_TERMINAL_PROFILE_ANSI;
+    if (strcmp(telnetd_job.payload->terminal_type, "vt100") == 0) {
+        return SOLAR_OS_SHELL_TERMINAL_PROFILE_VT100;
     }
-    return SOLAR_OS_SHELL_TERMINAL_PROFILE_VT100;
+    return SOLAR_OS_SHELL_TERMINAL_PROFILE_AUTO;
 }
 
 static bool telnetd_prime_negotiation(void)
@@ -683,11 +943,15 @@ static bool telnetd_start_shell(void)
         return false;
     }
 
+    const solar_os_shell_terminal_profile_t profile = telnetd_terminal_profile();
     const solar_os_port_shell_options_t options = {
-        .terminal_profile = telnetd_terminal_profile(),
-        .cols = telnetd_job.cols,
-        .rows = telnetd_job.rows,
+        .terminal_profile = profile,
+        .cols = 0,
+        .rows = 0,
     };
+    SOLAR_OS_LOGI(TELNETD_EXP_TAG,
+                  "shell profile=%d cols=0 rows=0 (probe-driven)",
+                  (int)profile);
     uint8_t session_id = 0;
     const esp_err_t err =
         solar_os_port_shell_start_with_options(&telnetd_job.payload->shell_context,
@@ -865,6 +1129,33 @@ static bool telnetd_accept_one(bool busy)
     telnetd_job.pending_len = 0;
     telnetd_job.payload->terminal_type[0] = '\0';
     memset(&telnetd_job.payload->parser, 0, sizeof(telnetd_job.payload->parser));
+
+    portENTER_CRITICAL(&telnetd_exp_lock);
+    telnetd_job.exp_tx_len = 0;
+    telnetd_job.exp_send_busy = false;
+    telnetd_job.exp_write_calls = 0;
+    telnetd_job.exp_write_bytes = 0;
+    telnetd_job.exp_write_drops = 0;
+    telnetd_job.exp_da_requests = 0;
+    telnetd_job.exp_dsr_requests = 0;
+    telnetd_job.exp_flush_calls = 0;
+    telnetd_job.exp_flush_ok = 0;
+    telnetd_job.exp_flush_empty = 0;
+    telnetd_job.exp_flush_timeout = 0;
+    telnetd_job.exp_flush_fail = 0;
+    telnetd_job.exp_tx_bytes = 0;
+    telnetd_job.exp_read_calls = 0;
+    telnetd_job.exp_read_timeouts = 0;
+    telnetd_job.exp_close_calls = 0;
+    telnetd_job.exp_close_while_flush = 0;
+    telnetd_job.exp_flush_active = 0;
+    telnetd_job.exp_flush_max_active = 0;
+    telnetd_job.exp_naws_ignored = 0;
+    portEXIT_CRITICAL(&telnetd_exp_lock);
+    SOLAR_OS_LOGI(TELNETD_EXP_TAG,
+                  "connect=%" PRIu32 " peer=%s buffered-write flush-on-request",
+                  telnetd_job.connection_count,
+                  telnetd_job.payload->peer);
 
     const char *banner = telnetd_job.payload->password[0] != '\0' ?
         "SolarOS Telnet (unencrypted)\r\n" :
