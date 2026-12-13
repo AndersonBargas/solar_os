@@ -67,6 +67,9 @@ jobs:
             tests.test_port_shell_echo_edit \
             tests.test_port_shell_cplus_policy \
             tests.test_port_shell_tick \
+            tests.test_text_events \
+            tests.test_shell_completion_stack \
+            tests.test_shell_work \
             2>&1 | tee port-tests.log
 
       - name: Upload test log
