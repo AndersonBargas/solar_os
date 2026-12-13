@@ -32,6 +32,21 @@ int main(void)
 
     assert(util_parse_tunnel_token("not-base64!", &credentials) != 0);
     assert(util_parse_tunnel_token("e30=", &credentials) != 0); /* {} */
-    printf("token tests passed\n");
+    uint16_t port = 0;
+    assert(util_json_local_service_port(
+        "{\"version\":1,\"config\":{\"ingress\":["
+        "{\"service\":\"http_status:404\"},"
+        "{\"hostname\":\"sol.example\",\"service\":\"http://localhost:80\"}]}}",
+        &port) == 0 && port == 80);
+    assert(util_json_local_service_port(
+        "{\"ingress\":[{\"service\":\"http://127.0.0.1:8080\"}]}",
+        &port) == 0 && port == 8080);
+    assert(util_json_local_service_port(
+        "{\"ingress\":[{\"service\":\"http://[::1]:8081\"}]}",
+        &port) == 0 && port == 8081);
+    assert(util_json_local_service_port(
+        "{\"ingress\":[{\"service\":\"http://example.com:80\"}]}",
+        &port) != 0);
+    printf("token and ingress tests passed\n");
     return 0;
 }

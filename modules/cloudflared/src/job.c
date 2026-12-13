@@ -87,14 +87,25 @@ static void worker_entry(void *argument)
 static int cloudflared_start(int argc, char **argv)
 {
     if (job_running) return job_start_fail(CF_ERR_INVALID_STATE, "already running");
-    if (argc < 2 || !argv[1]) return CF_ERR_INVALID_ARG;
-    const int port = atoi(argv[1]);
-    if (port <= 0 || port > 65535) return CF_ERR_INVALID_ARG;
-    job_port = (uint16_t)port;
+    uint16_t port = 0;
+    int token_index = 0;
     job_token[0] = 0;
-    if (argc >= 3 && argv[2] && argv[2][0]) {
-        if (strlen(argv[2]) >= sizeof(job_token)) return CF_ERR_INVALID_SIZE;
-        strcpy(job_token, argv[2]);
+    if (argc >= 2 && argv[1] && argv[1][0]) {
+        const int parsed = atoi(argv[1]);
+        if (parsed > 0 && parsed <= 65535) {
+            port = (uint16_t)parsed;
+            token_index = 2;
+        } else if (argv[1][0] >= '0' && argv[1][0] <= '9') {
+            return CF_ERR_INVALID_ARG;
+        } else {
+            token_index = 1;
+        }
+    }
+    job_port = port;
+    if (token_index > 0 && argc > token_index && argv[token_index] &&
+        argv[token_index][0]) {
+        if (strlen(argv[token_index]) >= sizeof(job_token)) return CF_ERR_INVALID_SIZE;
+        strcpy(job_token, argv[token_index]);
     }
 
     memset(&services, 0, sizeof(services));

@@ -8,16 +8,22 @@ it does not run the Go cloudflared binary.
 job start cloudflared 8080
 job start cloudflared 8080 eyJhIjoi...<token>
 job start cloudflared 8080 /sd/cloudflared.token
+job start cloudflared /sd/cloudflared.token
+job start cloudflared
 job status cloudflared
 job stop cloudflared
 ```
 
-With only the port, the job creates an anonymous `trycloudflare.com` tunnel.
-The second argument selects a named tunnel: it is either the one-line base64
-token from the Cloudflare dashboard or an absolute path to a file containing
-it. The token is copied, parsed and wiped from RAM; the job reconnects with the
-same credentials. The hostname (quick) or the named-tunnel mode is written to
-the system log. Requests are proxied to `http://127.0.0.1:<port>`.
+The port is optional. When omitted for a named tunnel, the job reads the
+first local `service` URL from the edge ingress configuration
+(`http://localhost:<port>` or `http://127.0.0.1:<port>`) and uses that origin.
+A port passed on the command line overrides the ingress value. Quick tunnels
+have no ingress configuration, so they still require an explicit port.
+
+The token argument is either the one-line base64 token from the Cloudflare
+dashboard or an absolute path to a file containing it. The token is copied,
+parsed and wiped from RAM; the job reconnects with the same credentials.
+Requests are proxied to the selected local origin.
 
 The inline token is visible in the shell history and the `job start` arguments.
 Use the file form if that matters on the device.

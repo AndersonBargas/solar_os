@@ -217,6 +217,12 @@ static void device_sleep(const cloudflared_services *services, uint32_t millisec
     }
 }
 
+static uint16_t origin_port(const device_context *context)
+{
+    if (context->port != 0U) return context->port;
+    return context->tunnel ? context->tunnel->origin_port : 0U;
+}
+
 static int ws_connect(void *user, const char *host, uint16_t port, uint32_t *handle)
 {
     (void)host;
@@ -271,7 +277,7 @@ static int device_websocket_open(void *user, int32_t stream_id,
         .receive = ws_receive,
         .close = ws_close,
     };
-    return ws_open(&io, context->port, request, result);
+    return ws_open(&io, origin_port(context), request, result);
 }
 
 static int device_websocket_send(void *user, uint32_t handle,
@@ -394,7 +400,7 @@ static int device_origin(void *user, const h2_request *request,
         .alloc = origin_alloc,
         .free = origin_free,
     };
-    const int result = http1_fetch(&io, context->port, request, body, body_length, response);
+    const int result = http1_fetch(&io, origin_port(context), request, body, body_length, response);
     if (result != 0) {
         char detail[96];
         snprintf(detail, sizeof(detail), "origin fetch failed: %s", http1_last_error());
@@ -424,7 +430,7 @@ static int device_origin_stream_open(void *user, const h2_request *request,
 {
     device_context *context = user;
     device_stream_io.user = context;
-    http1_stream *stream = http1_stream_open(&device_stream_io, context->port,
+    http1_stream *stream = http1_stream_open(&device_stream_io, origin_port(context),
                                              request, body, body_length, response);
     if (!stream) {
         char detail[96];
@@ -443,7 +449,7 @@ static int device_origin_stream_open_upload(void *user, const h2_request *reques
     device_context *context = user;
     device_stream_io.user = context;
     http1_stream *stream = http1_stream_open_upload(&device_stream_io,
-                                                   context->port, request);
+                                                   origin_port(context), request);
     if (!stream) {
         char detail[96];
         snprintf(detail, sizeof(detail), "origin upload open failed: %s",
@@ -511,7 +517,7 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
                            char *error, size_t error_capacity)
 {
     if (!tunnel || !services || !services->net || !services->memory ||
-        !services->crypto || !services->time || port == 0U) {
+        !services->crypto || !services->time) {
         snprintf(error, error_capacity, "service unavailable");
         return -1;
     }
@@ -525,11 +531,20 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
     }
     char message[320];
     if (hostname[0]) {
-        snprintf(message, sizeof(message), "tunnel https://%s -> http://127.0.0.1:%u",
-                 hostname, (unsigned)port);
+        if (port) {
+            snprintf(message, sizeof(message), "tunnel https://%s -> http://127.0.0.1:%u",
+                     hostname, (unsigned)port);
+        } else {
+            snprintf(message, sizeof(message), "tunnel https://%s -> ingress-configured origin",
+                     hostname);
+        }
     } else {
-        snprintf(message, sizeof(message), "named tunnel -> http://127.0.0.1:%u",
-                 (unsigned)port);
+        if (port) {
+            snprintf(message, sizeof(message), "named tunnel -> http://127.0.0.1:%u",
+                     (unsigned)port);
+        } else {
+            snprintf(message, sizeof(message), "named tunnel -> ingress-configured origin");
+        }
     }
     device_log(services, message);
 
@@ -566,6 +581,7 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
             final_result = -1;
             break;
         }
+        if (port != 0U) tunnel->origin_port = port;
         context.tunnel = tunnel;
         if (connect_edge(services, &context.tls, error,
                          error_capacity) != 0) {

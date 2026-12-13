@@ -180,6 +180,55 @@ int util_json_uint32(const char *json, const char *key, uint32_t *out)
     return 0;
 }
 
+static bool local_service_host(const char *host, size_t length)
+{
+    return (length == 9U && strncmp(host, "localhost", 9U) == 0) ||
+           (length == 9U && strncmp(host, "127.0.0.1", 9U) == 0) ||
+           (length == 5U && strncmp(host, "[::1]", 5U) == 0);
+}
+
+int util_json_local_service_port(const char *json, uint16_t *port)
+{
+    if (!json || !port) return -1;
+    const char *cursor = json;
+    while ((cursor = strstr(cursor, "\"service\"")) != NULL) {
+        char service[160];
+        if (util_json_string(cursor, "service", service, sizeof(service)) == 0) {
+            const char *scheme = strstr(service, "http://");
+            if (scheme) {
+                const char *host = scheme + 7;
+                const char *host_end = host;
+                if (*host == '[') {
+                    host_end = strchr(host, ']');
+                    if (!host_end) { cursor += 9; continue; }
+                    host_end++;
+                } else {
+                    while (*host_end && *host_end != ':' && *host_end != '/') host_end++;
+                }
+                if (local_service_host(host, (size_t)(host_end - host))) {
+                    unsigned value = 0;
+                    if (*host_end == ':') {
+                        const char *digits = host_end + 1;
+                        while (*digits >= '0' && *digits <= '9') {
+                            value = value * 10U + (unsigned)(*digits - '0');
+                            digits++;
+                        }
+                        if (value > 0U && value <= 65535U) {
+                            *port = (uint16_t)value;
+                            return 0;
+                        }
+                    } else if (*host_end == '/' || *host_end == '\0') {
+                        *port = 80;
+                        return 0;
+                    }
+                }
+            }
+        }
+        cursor += 9;
+    }
+    return -1;
+}
+
 int util_parse_tunnel_token(const char *token, rpc_credentials *credentials)
 {
     if (!token || !credentials) return -1;

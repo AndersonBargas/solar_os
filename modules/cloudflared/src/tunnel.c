@@ -134,6 +134,15 @@ static void h2_configuration_callback(void *user, int32_t stream_id,
         memcpy(tunnel->config_request, data, copy);
         tunnel->config_request[copy] = 0;
         (void)util_json_uint32(tunnel->config_request, "version", &version);
+        if (tunnel->origin_port == 0U) {
+            uint16_t port = 0;
+            if (util_json_local_service_port(tunnel->config_request, &port) == 0) {
+                tunnel->origin_port = port;
+                char message[64];
+                snprintf(message, sizeof(message), "ingress origin port %u", (unsigned)port);
+                tunnel_log(tunnel, message);
+            }
+        }
     }
     const int written = snprintf(tunnel->config_response,
                                  sizeof(tunnel->config_response),

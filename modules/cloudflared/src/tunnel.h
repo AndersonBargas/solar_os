@@ -90,6 +90,7 @@ struct tunnel {
     bool bootstrap_sent;
     bool registered;
     bool stopped;
+    uint16_t origin_port;
     tunnel_response_slot responses[H2_MAX_STREAMS];
     tunnel_websocket_slot websockets[H2_MAX_STREAMS];
     tunnel_stream_slot streams[H2_MAX_STREAMS];
