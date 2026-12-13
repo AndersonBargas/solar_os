@@ -9,5 +9,5 @@ build/
 test-token
 test-ws
 test-tunnel-stream
-third_party/bearssl/libbearssl.a
-third_party/bearssl/build/
+third_party/mbedtls/libmbedtls.a
+third_party/mbedtls/build/

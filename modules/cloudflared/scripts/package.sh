@@ -7,7 +7,7 @@ OUT=${OUT:-"$PROJECT/dist/cloudflared"}
 CC=${CC:-"$HOME/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc"}
 AR=${AR:-"$HOME/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-ar"}
 
-"$ROOT/scripts/build_bearssl.sh"
+"$ROOT/scripts/build_mbedtls.sh"
 python3 "$PROJECT/scripts/build_native_component.py" \
     --manifest "$ROOT/module.toml" --cc "$CC" --mode external --output "$OUT/build" >/dev/null
 

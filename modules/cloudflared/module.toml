@@ -2,7 +2,7 @@ schema_version = 2
 type = "job"
 id = "cloudflared"
 name = "Cloudflare Tunnel"
-version = "0.5.4"
+version = "0.6.0"
 description = "Expose one local HTTP/WebSocket port through a Cloudflare quick or named tunnel."
 target = "esp32s3"
 native_abi = 1
@@ -36,11 +36,14 @@ sources = [
     "src/compat.c",
     "src/runtime.c",
     "src/tls_client.c",
+    "src/platform_mbedtls.c",
+    "src/libc_shims.c",
 ]
-include_dirs = ["src", "third_party/bearssl/inc", "third_party/bearssl/src"]
-archives = ["third_party/bearssl/libbearssl.a"]
+include_dirs = ["src", "third_party/mbedtls", "third_party/mbedtls/include"]
+archives = ["third_party/mbedtls/libmbedtls.a"]
 
 [build.defines]
+MBEDTLS_CONFIG_FILE = '"cf_mbedtls_config.h"'
 CLOUDFLARED_DEVICE = "1"
 _GNU_SOURCE = "1"
 strcmp = "cf_strcmp"

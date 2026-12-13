@@ -31,11 +31,10 @@ Use the file form if that matters on the device.
 - Named-tunnel tokens can be passed inline (visible in the command line) or
   read from an absolute file path.
 
-This branch contains a standalone TLS experiment that does not use
-`net.tls_connect_ca`. BearSSL is vendored inside the module and built into the
-ELF. See [STANDALONE_TLS.md](STANDALONE_TLS.md) for the measured result: the
-Cloudflare Tunnel edge requires TLS 1.3, so the current BearSSL transport is
-not yet functional. No Core, firmware or public-ABI files are changed.
+This branch contains the standalone mbedTLS TLS 1.3 implementation that does
+not use `net.tls_connect_ca`. mbedTLS and PSA are vendored inside the module
+and built into the ELF. See [STANDALONE_TLS.md](STANDALONE_TLS.md) for the QEMU
+results. No Core, firmware or public-ABI files are changed.
 
 ## Build
 

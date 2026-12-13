@@ -32,7 +32,7 @@ static void device_log(const cloudflared_services *services, const char *text)
         const int length = snprintf(line, sizeof(line), "%s\n", text);
         if (length > 0) {
             static const char *const paths[] = {
-                "/flash/cf-diag.log", "/cf-diag.log", "/sdcard/cf-diag.log",
+                "/flash/cf-diag.log", "/cf-diag.log", "/sdcard/cf-diag.log", "/modules/cf-diag.log",
             };
             for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
                 if (services->files->replace(paths[i], line, (size_t)length) ==

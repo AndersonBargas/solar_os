@@ -1,93 +1,99 @@
-# Standalone TLS experiment
+# Standalone mbedTLS TLS 1.3 implementation
 
-This branch investigates whether the existing SolarOS native ABI is sufficient
-for an external cloudflared job with no Core, firmware or public-ABI changes.
+This branch implements the Cloudflare Tunnel edge transport entirely inside the
+external cloudflared ELF, without Core, firmware or public-ABI changes.
 
 ## Design
 
-The edge transport is implemented inside the module. It uses only:
+The module uses only public services:
 
 - `net.tcp_connect`, `net.send`, `net.receive`, `net.channel_close`;
-- `crypto.random` for the TLS entropy seed;
-- `memory.alloc`/`memory.free` for the TLS context and record buffers;
-- `time.now_us`/`time.sleep_ms` for deadlines and cancellation slices;
-- `clock.epoch_ms` for certificate validity;
+- `crypto.random` for the PSA external RNG;
+- `memory.alloc`/`memory.free` for mbedTLS/PSA heaps;
+- `time.now_us` for deadlines and `mbedtls_ms_time`;
+- `clock.epoch_ms` for X.509 validity and `mbedtls_time`;
 - the module's pinned Cloudflare Origin CA PEM.
 
-The module does not call `net.tls_connect_ca`, does not import mbedTLS or any
-firmware-private symbol, and the baseline firmware has no `tls_connect_ca`.
+mbedTLS **3.6.8** and PSA Crypto are vendored under `third_party/mbedtls`
+(Apache-2.0), built as a private archive, and linked into the ELF. The module
+supplies its own platform callbacks for memory, UTC time, milliseconds,
+snprintf and PSA external RNG. TLS 1.3 and PSA are enabled; TLS 1.2, server
+mode, DTLS, filesystem, net sockets, timing and persistent PSA storage are
+disabled.
 
-BearSSL 5b7f3d5b6915324b584da0769c2ca72d896344ee is vendored under `third_party/bearssl` (MIT). It is
-built into a static archive by `scripts/build_bearssl.sh` and linked into the
-ELF. BearSSL performs certificate-chain validation, hostname matching and
-validity checks; `br_ssl_client_reset` supplies the SNI/certificate identity
-independently of the TCP address.
+`net.tls_connect_ca` is neither called nor required. The original
+`net.tls_connect` remains in use only for the Quick Tunnel HTTPS API.
 
-## Measured ELF
+## Independence evidence
 
-The ELF was built against `e45beefe^` (the commit before the custom-CA ABI):
+Built against `e45beefe^` (the pre-`tls_connect_ca` SDK):
 
-- artifact: `job/cloudflared/0.5.4/...elf`
-- size: 202,080 bytes with the diagnostic TLS preflight (194,784 bytes without it)
+- final ELF: **483,232 bytes**
 - imports: `memcmp`, `memcpy`, `memmove`, `memset`, `strlen`,
   `solar_os_native_job_host_v1`
 - `tls_connect_ca`: absent
-- `mbedtls_*`: absent
+- mbedTLS/PSA symbols: private to the ELF
 - private firmware symbols: absent
-- ABI lock/Core/firmware diff: absent
+- Core/firmware/public-header/ABI diff: absent
 
-## Result
+## QEMU baseline result
 
-The baseline firmware (built from the same pre-ABI commit) loaded and registered
-the ELF on QEMU. The quick-tunnel API reached
-`api.trycloudflare.com` through the firmware's original `net.tls_connect`,
-so the module and the public services are usable.
+Firmware: the same pre-ABI commit, unmodified, QEMU ESP32-S3, PSRAM enabled.
 
-The BearSSL handshake to the Tunnel edge failed. OpenSSL on the same endpoint
-shows the cause:
+- ELF loaded and registered as a job.
+- TLS 1.3 handshake to `region1.v2.argotunnel.com` succeeded with certificate
+  chain, hostname and time validation enabled.
+- Quick Tunnel registered for real:
 
 ```text
-openssl s_client -connect region1.v2.argotunnel.com:7844 \
-  -servername h2.cftunnel.com -tls1_2
-...
-tlsv1 alert protocol version
+tunnel https://ser-overview-cos-anything.trycloudflare.com -> http://127.0.0.1:80
+registered uuid=1e57cc7d4e98403caccd02045d0ef034 location=gru13 remote=yes
 ```
 
-The edge accepts TLS 1.3 (and returns a valid Cloudflare Origin CA
-certificate), but rejects TLS 1.2. BearSSL implements TLS 1.2 only, so this
-specific library cannot provide the transport. This is a protocol/library
-limitation, not an ABI limitation: the raw TCP send/receive path and the
-clock/crypto/memory services are sufficient.
+- Large HTTP response through the edge:
 
-## Consequence
-
-A viable standalone implementation needs a TLS 1.3-capable library bundled in
-the ELF, for example:
-
-- **mbedTLS 3.6**: TLS 1.3, Apache-2.0, certificate validation and hostname
-  checks. TLS 1.3 requires PSA crypto and substantially more code than
-  BearSSL. Feasible in principle, but not implemented here.
-- **wolfSSL**: TLS 1.3, GPLv2/commercial licensing; needs a license review.
-- **BearSSL**: rejected because it cannot negotiate TLS 1.2 with this edge.
-
-No insecure verification mode was added. The experiment deliberately stops at
-the TLS-version blocker rather than disabling certificate validation.
-
-## Test status
-
-- QEMU baseline load/register: passed.
-- Quick API TLS through the existing firmware service: passed.
-- Embedded TLS handshake to the edge: failed at TLS version (TLS 1.3 required).
-- Real ESP32-S3 hardware: pending.
-- Invalid CA/hostname/expired certificate, reconnection and final performance:
-  pending a TLS 1.3 implementation.
-
-## Build
-
-```sh
-CC=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc \
-AR=~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-ar \
-OUT=dist/cloudflared ./scripts/package.sh
+```text
+GET /large.bin -> HTTP 200
+1,048,576 bytes
+SHA256 e302fee981e0d45d9545ddb22042ca40a6ef4f142af41510bf6f151eb35cfe57
 ```
 
-The vendor archive and build directory are generated and ignored.
+- A second start after stop produced a new tunnel and registered successfully:
+
+```text
+tunnel https://echo-rhode-graduates-breach.trycloudflare.com -> http://127.0.0.1:80
+registered uuid=16bcd5d1bbff41b4a946690181c1591e location=gru13 remote=yes
+```
+
+Measured memory in QEMU:
+
+```text
+running: internal free 105.4 KiB, max 34.0 KiB, PSRAM free 5.4 MiB
+stopped: internal free 122.6 KiB, PSRAM free 6.1 MiB
+managed PSRAM resident: 456,171 bytes
+```
+
+The stop/start cycle returned to the same running values, and PSA was
+initialized and freed through the module lifecycle.
+
+## Pending
+
+- Named Tunnel with a real token.
+- WebSocket end-to-end through the edge.
+- Invalid/expired certificate, wrong CA and hostname mismatch tests.
+- Longer reconnect/backoff and repeated unload/reload leak tests.
+- Real ESP32-S3 hardware. All results above are QEMU, not silicon.
+- Exact TLS cipher-suite capture from inside the device (the edge is TLS 1.3
+  only; the configured client is TLS 1.3 only).
+
+## Comparison
+
+| Implementation | ELF bytes | TLS | ABI/Core changes | Result |
+|---|---:|---|---|---|
+| `feat/cloudflared` | 76,856 | firmware `tls_connect_ca` | yes | functional on matching firmware |
+| `feat/cloudflared-standalone-tls` (BearSSL) | 202,080 | TLS 1.2 | none | edge rejects TLS 1.2 |
+| `feat/cloudflared-standalone-mbedtls` | 483,232 | mbedTLS 3.6.8 TLS 1.3 + PSA | none | Quick Tunnel + 1 MiB HTTP pass on QEMU baseline |
+
+The measured result validates the architecture: the existing public ABI is
+sufficient for a complex protocol client with its own TLS 1.3 stack, without
+the operating system knowing about cloudflared.

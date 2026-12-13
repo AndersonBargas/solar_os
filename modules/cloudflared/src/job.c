@@ -159,29 +159,6 @@ static int cloudflared_start(int argc, char **argv)
         SOLAR_OS_NATIVE_OK) {
         return job_start_fail(CF_ERR_INVALID_STATE, "net session create failed");
     }
-    /* Diagnostic preflight: prove the embedded TLS stack, clock and CA work
-     * before starting the worker. This does not use net.tls_connect_ca. */
-    tls_client *probe = NULL;
-    char probe_error[128] = {0};
-    if (tls_client_connect(&probe, services.net, services.net_context,
-                           services.memory, services.crypto, services.time,
-                           services.clock, "region1.v2.argotunnel.com", 7844,
-                           "h2.cftunnel.com", k_cloudflare_origin_ca_pem, 20000,
-                           services.cancelled, services.cancel_user,
-                           probe_error, sizeof(probe_error)) != 0) {
-        services.net->close(services.net_context);
-        services.net_context = 0;
-        const int stage = tls_client_last_stage();
-        int code = CF_ERR_INVALID_RESPONSE;
-        if (stage == 3) code = CF_ERR_TIMEOUT;
-        else if (stage == 5) code = CF_ERR_INVALID_STATE;
-        else if (stage == 6 || stage == 9) code = CF_ERR_NOT_SUPPORTED;
-        else if (stage == 7) code = CF_ERR_NO_MEM;
-        else if (stage == 10) code = CF_ERR_INVALID_STATE;
-        return job_start_fail(code,
-                              probe_error[0] ? probe_error : "TLS preflight failed");
-    }
-    tls_client_close(probe);
     job_tunnel = services.memory->alloc(sizeof(*job_tunnel));
     if (!job_tunnel) {
         services.net->close(services.net_context);
