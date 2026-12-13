@@ -170,13 +170,14 @@ static int cloudflared_start(int argc, char **argv)
         SOLAR_OS_NATIVE_OK) {
         return job_start_fail(CF_ERR_INVALID_STATE, "net session create failed");
     }
-    job_tunnel = services.memory->alloc(sizeof(*job_tunnel));
+    job_tunnel = services.memory->alloc(sizeof(*job_tunnel) *
+                                        CLOUDFLARED_EDGE_CONNECTIONS);
     if (!job_tunnel) {
         services.net->close(services.net_context);
         services.net_context = 0;
         return job_start_fail(CF_ERR_NO_MEM, "tunnel allocation failed");
     }
-    memset(job_tunnel, 0, sizeof(*job_tunnel));
+    memset(job_tunnel, 0, sizeof(*job_tunnel) * CLOUDFLARED_EDGE_CONNECTIONS);
     job_cancel = false;
     job_done = false;
     job_error[0] = 0;

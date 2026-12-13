@@ -26,7 +26,9 @@ typedef struct {
     void *cancel_user;
 } cloudflared_services;
 
-int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_path,
+#define CLOUDFLARED_EDGE_CONNECTIONS 4U
+
+int cloudflared_device_run(tunnel *tunnels, uint16_t port, const char *token_path,
                            const cloudflared_services *services,
                            char *error, size_t error_capacity);
 

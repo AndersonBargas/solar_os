@@ -14,6 +14,10 @@ job status cloudflared
 job stop cloudflared
 ```
 
+The connector opens four independent TLS/HTTP2 registrations with the same
+Connector ID, connection indices 0-3, alternating `region1`/`region2`, and
+independent reconnect backoff.
+
 The port is optional. When omitted for a named tunnel, the job reads the
 first local `service` URL from the edge ingress configuration
 (`http://localhost:<port>` or `http://127.0.0.1:<port>`) and uses that origin.

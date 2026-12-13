@@ -857,6 +857,19 @@ int h2_start(h2_conn *connection)
     return 0;
 }
 
+int h2_poll(h2_conn *connection)
+{
+    if (!connection) return -1;
+    if (h2_start(connection) != 0) return -1;
+    uint8_t buffer[4096];
+    const int received = connection->config.read
+        ? connection->config.read(connection->config.user, buffer, sizeof(buffer))
+        : -1;
+    if (received < 0) return -1;
+    if (received > 0 && h2_feed(connection, buffer, (size_t)received) != 0) return -1;
+    return h2_flush(connection);
+}
+
 int h2_run(h2_conn *connection)
 {
     if (!connection) return -1;

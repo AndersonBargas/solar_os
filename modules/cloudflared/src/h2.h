@@ -114,6 +114,7 @@ typedef struct {
 
 void h2_init(h2_conn *connection, const h2_config *config);
 int h2_start(h2_conn *connection);
+int h2_poll(h2_conn *connection);
 int h2_run(h2_conn *connection);
 void h2_stop(h2_conn *connection);
 int h2_feed(h2_conn *connection, const uint8_t *data, size_t length);

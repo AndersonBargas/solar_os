@@ -220,6 +220,10 @@ static void device_sleep(const cloudflared_services *services, uint32_t millisec
 static uint16_t origin_port(const device_context *context)
 {
     if (context->port != 0U) return context->port;
+    if (context->tunnel && context->tunnel->shared_origin_port &&
+        *context->tunnel->shared_origin_port != 0U) {
+        return *context->tunnel->shared_origin_port;
+    }
     return context->tunnel ? context->tunnel->origin_port : 0U;
 }
 
@@ -302,7 +306,7 @@ static int device_read(void *user, void *buffer, size_t capacity)
     device_context *context = user;
     if (context->tunnel) tunnel_poll(context->tunnel);
     size_t length = 0;
-    const int result = tls_client_read(context->tls, buffer, capacity, 50, &length,
+    const int result = tls_client_read(context->tls, buffer, capacity, 10, &length,
                                        context->services->cancelled,
                                        context->services->cancel_user);
     if (result < 0) return -1;
@@ -488,8 +492,8 @@ static void device_origin_stream_close(void *user, void *handle)
     http1_stream_close((http1_stream *)handle);
 }
 
-static int connect_edge(const cloudflared_services *services, tls_client **client,
-                        char *error, size_t error_capacity)
+static int connect_edge(const cloudflared_services *services, unsigned index,
+                        tls_client **client, char *error, size_t error_capacity)
 {
     static const char *const edges[] = {
         "region1.v2.argotunnel.com",
@@ -499,7 +503,7 @@ static int connect_edge(const cloudflared_services *services, tls_client **clien
         if (tls_client_connect(client, services->net, services->net_context,
                                services->memory, services->crypto,
                                services->time, services->clock,
-                               edges[i], 7844, "h2.cftunnel.com",
+                               edges[(index + (unsigned)i) % 2U], 7844, "h2.cftunnel.com",
                                k_cloudflare_origin_ca_pem, 20000,
                                services->cancelled, services->cancel_user,
                                error, error_capacity) == 0) {
@@ -512,11 +516,11 @@ static int connect_edge(const cloudflared_services *services, tls_client **clien
     return -1;
 }
 
-int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argument,
+int cloudflared_device_run(tunnel *tunnels, uint16_t port, const char *token_argument,
                            const cloudflared_services *services,
                            char *error, size_t error_capacity)
 {
-    if (!tunnel || !services || !services->net || !services->memory ||
+    if (!tunnels || !services || !services->net || !services->memory ||
         !services->crypto || !services->time) {
         snprintf(error, error_capacity, "service unavailable");
         return -1;
@@ -527,6 +531,7 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
     memset(hostname, 0, sizeof(hostname));
     if (obtain_credentials(services, token_argument, &credentials, hostname,
                            sizeof(hostname), error, error_capacity) != 0) {
+        device_log(services, error);
         return -1;
     }
     char message[320];
@@ -548,59 +553,121 @@ int cloudflared_device_run(tunnel *tunnel, uint16_t port, const char *token_argu
     }
     device_log(services, message);
 
-    device_context context;
-    memset(&context, 0, sizeof(context));
-    context.services = services;
-    context.port = port;
+    typedef struct {
+        device_context context;
+        tunnel_platform platform;
+        uint32_t backoff_ms;
+        int64_t retry_at_us;
+        bool connected;
+        bool registered;
+    } edge_state;
+    edge_state edges[CLOUDFLARED_EDGE_CONNECTIONS];
+    memset(edges, 0, sizeof(edges));
+    uint16_t shared_origin_port = port;
+    uint8_t connector_id[16];
+    util_random_bytes(connector_id, sizeof(connector_id));
 
-    tunnel_platform platform;
-    memset(&platform, 0, sizeof(platform));
-    platform.user = &context;
-    platform.read = device_read;
-    platform.write = device_write;
-    platform.origin_request = device_origin;
-    platform.free_response = device_free_response;
-    platform.origin_stream_open = device_origin_stream_open;
-    platform.origin_stream_read = device_origin_stream_read;
-    platform.origin_stream_close = device_origin_stream_close;
-    platform.origin_stream_open_upload = device_origin_stream_open_upload;
-    platform.origin_stream_write = device_origin_stream_write;
-    platform.origin_stream_finish = device_origin_stream_finish;
-    platform.websocket_open = device_websocket_open;
-    platform.websocket_send = device_websocket_send;
-    platform.websocket_receive = device_websocket_receive;
-    platform.websocket_close = device_websocket_close;
-    platform.log = device_tunnel_log;
-    platform.stopped = NULL;
+    for (unsigned i = 0; i < CLOUDFLARED_EDGE_CONNECTIONS; i++) {
+        edges[i].context.services = services;
+        edges[i].context.port = port;
+        edges[i].context.tunnel = &tunnels[i];
+        edges[i].backoff_ms = 2000U;
+        tunnel_platform *platform = &edges[i].platform;
+        platform->user = &edges[i].context;
+        platform->read = device_read;
+        platform->write = device_write;
+        platform->origin_request = device_origin;
+        platform->free_response = device_free_response;
+        platform->origin_stream_open = device_origin_stream_open;
+        platform->origin_stream_read = device_origin_stream_read;
+        platform->origin_stream_close = device_origin_stream_close;
+        platform->origin_stream_open_upload = device_origin_stream_open_upload;
+        platform->origin_stream_write = device_origin_stream_write;
+        platform->origin_stream_finish = device_origin_stream_finish;
+        platform->websocket_open = device_websocket_open;
+        platform->websocket_send = device_websocket_send;
+        platform->websocket_receive = device_websocket_receive;
+        platform->websocket_close = device_websocket_close;
+        platform->log = device_tunnel_log;
+        platform->stopped = NULL;
+        if (tunnel_init_connection(&tunnels[i], platform, &credentials,
+                                   (uint8_t)i, connector_id) != 0) {
+            snprintf(error, error_capacity, "tunnel init failed");
+            return -1;
+        }
+        tunnels[i].shared_origin_port = &shared_origin_port;
+        if (port != 0U) tunnels[i].origin_port = port;
+    }
 
-    uint32_t backoff_ms = 2000U;
     int final_result = 0;
     while (!(services->cancelled && services->cancelled(services->cancel_user))) {
-        if (tunnel_init(tunnel, &platform, &credentials) != 0) {
-            snprintf(error, error_capacity, "tunnel init failed");
-            final_result = -1;
-            break;
+        bool active = false;
+        int64_t now = services->time->now_us();
+        for (unsigned i = 0; i < CLOUDFLARED_EDGE_CONNECTIONS; i++) {
+            edge_state *edge = &edges[i];
+            if (!edge->connected) {
+                if (now < edge->retry_at_us) continue;
+                char edge_error[128] = {0};
+                if (connect_edge(services, i, &edge->context.tls,
+                                 edge_error, sizeof(edge_error)) != 0) {
+                    if (services->cancelled && services->cancelled(services->cancel_user)) break;
+                    char detail[160];
+                    snprintf(detail, sizeof(detail), "edge %u connect failed: %s", i,
+                             edge_error[0] ? edge_error : "unknown");
+                    device_log(services, detail);
+                    edge->backoff_ms = edge->backoff_ms < 30000U ?
+                        edge->backoff_ms * 2U : 30000U;
+                    edge->retry_at_us = now + (int64_t)edge->backoff_ms * 1000;
+                    continue;
+                }
+                if (tunnel_init_connection(&tunnels[i], &edge->platform, &credentials,
+                                           (uint8_t)i, connector_id) != 0) {
+                    tls_client_close(edge->context.tls);
+                    edge->context.tls = NULL;
+                    snprintf(error, error_capacity, "tunnel init failed");
+                    final_result = -1;
+                    break;
+                }
+                tunnels[i].shared_origin_port = &shared_origin_port;
+                if (port != 0U) tunnels[i].origin_port = port;
+                edge->connected = true;
+                char detail[64];
+                snprintf(detail, sizeof(detail), "edge %u connected", i);
+                device_log(services, detail);
+            }
+            const int polled = h2_poll(&tunnels[i].h2);
+            if (polled == 0 && tunnels[i].registered) {
+                edge->backoff_ms = 2000U;
+                if (!edge->registered) {
+                    edge->registered = true;
+                    char detail[64];
+                    snprintf(detail, sizeof(detail), "edge %u registered", i);
+                    device_log(services, detail);
+                }
+            }
+            if (polled != 0) {
+                char detail[64];
+                snprintf(detail, sizeof(detail), "edge %u disconnected", i);
+                device_log(services, detail);
+                const bool was_registered = tunnels[i].registered;
+                tls_client_close(edge->context.tls);
+                edge->context.tls = NULL;
+                tunnel_reset(&tunnels[i]);
+                edge->connected = false;
+                edge->registered = false;
+                edge->backoff_ms = was_registered ? 2000U :
+                    (edge->backoff_ms < 30000U ? edge->backoff_ms * 2U : 30000U);
+                edge->retry_at_us = now + (int64_t)edge->backoff_ms * 1000;
+                continue;
+            }
+            active = true;
         }
-        if (port != 0U) tunnel->origin_port = port;
-        context.tunnel = tunnel;
-        if (connect_edge(services, &context.tls, error,
-                         error_capacity) != 0) {
-            if (services->cancelled && services->cancelled(services->cancel_user)) break;
-            device_log(services, error);
-            device_sleep(services, backoff_ms);
-            backoff_ms = backoff_ms < 30000U ? backoff_ms * 2U : 30000U;
-            continue;
-        }
-        (void)tunnel_run(tunnel);
-        tls_client_close(context.tls);
-        context.tls = NULL;
-        context.tunnel_channel = 0;
-        if (services->cancelled && services->cancelled(services->cancel_user)) break;
-        if (tunnel->registered) backoff_ms = 2000U;
-        device_log(services, "tunnel disconnected; reconnecting");
-        device_sleep(services, backoff_ms);
-        backoff_ms = backoff_ms < 30000U ? backoff_ms * 2U : 30000U;
+        if (final_result != 0) break;
+        if (!active) device_sleep(services, 50);
     }
-    tunnel_reset(tunnel);
+    for (unsigned i = 0; i < CLOUDFLARED_EDGE_CONNECTIONS; i++) {
+        if (edges[i].context.tls) tls_client_close(edges[i].context.tls);
+        tunnel_reset(&tunnels[i]);
+    }
     return final_result;
 }

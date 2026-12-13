@@ -91,6 +91,8 @@ struct tunnel {
     bool registered;
     bool stopped;
     uint16_t origin_port;
+    uint16_t *shared_origin_port;
+    uint8_t connection_index;
     tunnel_response_slot responses[H2_MAX_STREAMS];
     tunnel_websocket_slot websockets[H2_MAX_STREAMS];
     tunnel_stream_slot streams[H2_MAX_STREAMS];
@@ -101,6 +103,10 @@ struct tunnel {
 void tunnel_reset(tunnel *tunnel);
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
                 const rpc_credentials *credentials);
+int tunnel_init_connection(tunnel *tunnel, const tunnel_platform *platform,
+                           const rpc_credentials *credentials,
+                           uint8_t connection_index,
+                           const uint8_t client_id[16]);
 void tunnel_poll(tunnel *tunnel);
 int tunnel_run(tunnel *tunnel);
 void tunnel_stop(tunnel *tunnel);

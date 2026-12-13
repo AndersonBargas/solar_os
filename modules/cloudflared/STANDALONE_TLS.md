@@ -97,3 +97,17 @@ initialized and freed through the module lifecycle.
 The measured result validates the architecture: the existing public ABI is
 sufficient for a complex protocol client with its own TLS 1.3 stack, without
 the operating system knowing about cloudflared.
+
+## Four-connection update (0.6.2)
+
+The connector now opens four independent TLS/HTTP2 edge connections using the
+same Connector ID, connection indices 0-3, alternating `region1` and
+`region2`, and independent reconnect backoff. The CLI port is optional for
+named tunnels; the first local `service` from the edge ingress configuration is
+used when it is omitted.
+
+QEMU result for 0.6.2: the job ran, but the temporary diagnostic saw only
+`edge 0`, `edge 1`, and `edge 2` connected and no `edge registered` entries
+before the timeout. Four registrations are therefore **not yet proven in
+QEMU**, and the real Sticky test is required to confirm whether this resolves
+the Degraded connector state.

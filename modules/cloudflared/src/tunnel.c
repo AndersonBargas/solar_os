@@ -489,8 +489,8 @@ static int handle_control_message(tunnel *tunnel)
             static uint8_t message[4096];
             size_t length = 0;
             if (rpc_build_register(message, sizeof(message), &length,
-                                   &tunnel->credentials, 0, tunnel->client_id,
-                                   "2026.12.0", "solaros") != 0) {
+                                   &tunnel->credentials, tunnel->connection_index,
+                                   tunnel->client_id, "2026.12.0", "solaros") != 0) {
                 return -1;
             }
             if (h2_send_control(&tunnel->h2, message, length) != 0) return -1;
@@ -607,11 +607,22 @@ void tunnel_poll(tunnel *tunnel)
 int tunnel_init(tunnel *tunnel, const tunnel_platform *platform,
                 const rpc_credentials *credentials)
 {
-    if (!tunnel || !platform || !credentials) return -1;
+    uint8_t client_id[16];
+    util_random_bytes(client_id, sizeof(client_id));
+    return tunnel_init_connection(tunnel, platform, credentials, 0, client_id);
+}
+
+int tunnel_init_connection(tunnel *tunnel, const tunnel_platform *platform,
+                           const rpc_credentials *credentials,
+                           uint8_t connection_index,
+                           const uint8_t client_id[16])
+{
+    if (!tunnel || !platform || !credentials || !client_id || connection_index > 3U) return -1;
     tunnel_reset(tunnel);
     tunnel->platform = *platform;
     tunnel->credentials = *credentials;
-    util_random_bytes(tunnel->client_id, sizeof(tunnel->client_id));
+    memcpy(tunnel->client_id, client_id, sizeof(tunnel->client_id));
+    tunnel->connection_index = connection_index;
     h2_config config;
     memset(&config, 0, sizeof(config));
     config.user = tunnel;
