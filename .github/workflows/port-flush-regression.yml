@@ -65,7 +65,7 @@ jobs:
             tests.test_display_profile_rotation \
             tests.test_port_shell_cycle \
             tests.test_port_shell_line_edit_bytes \
-            tests.test_port_shell_cplus_policy \
+            tests.test_port_shell_flush_policy \
             tests.test_port_shell_tick \
             tests.test_text_events \
             tests.test_shell_completion_stack \
