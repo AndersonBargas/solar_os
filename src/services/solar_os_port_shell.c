@@ -1192,10 +1192,6 @@ static void port_shell_cleanup(port_shell_state_t *state, uint32_t generation)
     }
 
     if (solar_os_port_handle_valid(&state->port)) {
-        /* The shell loop has ended and all app workers and queued
-         * operations have been quiesced above, so no port operation remains
-         * in flight. A busy release here would indicate a lifecycle bug, not
-         * a retry case. */
         (void)solar_os_port_release(&state->port);
     }
 
