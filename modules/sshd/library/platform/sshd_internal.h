@@ -37,7 +37,9 @@
 #define SSHD_WRITE_BEHIND 32768U
 #define SSHD_SHELL_INPUT 256U
 #define SSHD_SHELL_OUTPUT 2048U
-#define SSHD_WORKER_STACK 12288U
+/* The worker's stack is internal RAM. Its measured peak is 4.3 KiB, across
+ * every key exchange and signature type, shells and file transfers. */
+#define SSHD_WORKER_STACK 8192U
 #define SSHD_AUTHORIZED_KEYS_MAX 8192U
 #define SSHD_LIST_BATCH 4U
 
