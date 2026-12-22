@@ -361,8 +361,14 @@ static void run(sftp_t *sftp, uint8_t type, ssh_reader_t *r, ssh_writer_t *w, ui
     }
     case FXP_CLOSE: {
         sftp_handle_t *handle = handle_get(sftp, ssh_get_string(r));
-        if (handle) handle->used = false;
-        else status = SFTP_FAILURE;
+        if (!handle) {
+            status = SFTP_FAILURE;
+            break;
+        }
+        handle->used = false;
+        if (!handle->directory && sftp->config->fs->settle) {
+            status = sftp->config->fs->settle(sftp->config->fs_user, handle->path);
+        }
         break;
     }
     case FXP_READ:
