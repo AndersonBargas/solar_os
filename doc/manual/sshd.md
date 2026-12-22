@@ -72,7 +72,7 @@ same identity after every restart. `job status sshd` prints the fingerprints
 to compare with the ones a client shows on its first connection:
 
 ```text
-port 22, clients 1/1, shells 1/3
+port 22, client connected, shells 1/3
 login: public key (/.ssh/authorized_keys)
 logins 4, failed attempts 0, last user user
 host key ssh-ed25519 SHA256:...
@@ -134,7 +134,11 @@ One connection carries several channels, for example two shells and a file
 transfer together (`ControlMaster` in OpenSSH).
 
 The server has one client at a time: another client is not served until the
-first disconnects. `job status sshd` shows this as `clients 1/1`.
+first disconnects. `job status sshd` shows whether a client is connected.
+
+A client that connects in the instant another one is leaving can be dropped
+before the server greets it, because the TCP listener discards connections
+that queued up behind the one it is closing. Connecting again works.
 
 ## Security
 

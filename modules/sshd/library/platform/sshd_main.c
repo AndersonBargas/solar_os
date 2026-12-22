@@ -196,11 +196,8 @@ static void worker_main(void *argument)
     unsigned streak = 0;
     while (!sshd->stopping) {
         const uint32_t now_ms = sshd_now_ms(sshd);
-        bool active = false, connected = false;
-        for (unsigned i = 0; i < sshd->slot_count; i++) {
-            if (slot_step(sshd, &sshd->slots[i], now_ms)) active = true;
-            if (sshd->slots[i].connected) connected = true;
-        }
+        const bool active = slot_step(sshd, &sshd->slot, now_ms);
+        const bool connected = sshd->slot.connected;
         sshd_shells_service(sshd, now_ms);
         if (active) {
             last_active_ms = now_ms;
@@ -220,7 +217,7 @@ static void worker_main(void *argument)
         uint8_t token;
         (void)s->queue->receive(sshd->wake, &token, sizeof(token), timeout_ms);
     }
-    for (unsigned i = 0; i < sshd->slot_count; i++) slot_release(sshd, &sshd->slots[i], 0);
+    slot_release(sshd, &sshd->slot, 0);
 }
 
 /* ---- host keys ---- */
@@ -299,13 +296,13 @@ static bool teardown(sshd_t *sshd)
         if (s->thread->worker_join(sshd->worker) != 0) return false;
         sshd->worker = NULL;
     }
-    while (sshd->slot_count) {
-        sshd_slot_t *slot = &sshd->slots[sshd->slot_count - 1U];
+    if (sshd->listening) {
+        sshd_slot_t *slot = &sshd->slot;
         if (slot->port && s->ports->close(slot->port) != SOLAR_OS_NATIVE_OK) return false;
         slot->port = 0;
         const int removed = s->tcp->remove(slot->name);
         if (removed != SOLAR_OS_NATIVE_OK && removed != SOLAR_OS_NATIVE_ERROR_NOT_FOUND) return false;
-        sshd->slot_count--;
+        sshd->listening = false;
     }
     sshd_files_release(sshd);
     /* Shell tasks stop on their own schedule; give them a moment. */
@@ -382,19 +379,10 @@ static int start(uint32_t lease, const sshd_options_t *options)
         .event = event,
     };
 
-    /* The first listener must work. The others only exist on firmware that
-     * lets several listener names share a TCP port; elsewhere the server
-     * has one client at a time. */
-    for (unsigned i = 0; i < SSHD_CONN_MAX && result == SOLAR_OS_NATIVE_OK; i++) {
-        sshd_slot_t *slot = &sshd->slots[i];
-        memcpy(slot->name, "sshd0", 6);
-        slot->name[4] = (char)('0' + i);
-        const int listening = s->tcp->listen(slot->name, sshd->port);
-        if (listening != SOLAR_OS_NATIVE_OK) {
-            if (i == 0U) result = listening;
-            break;
-        }
-        sshd->slot_count = i + 1U;
+    if (result == SOLAR_OS_NATIVE_OK) {
+        memcpy(sshd->slot.name, "sshd0", 6);
+        result = s->tcp->listen(sshd->slot.name, sshd->port);
+        sshd->listening = result == SOLAR_OS_NATIVE_OK;
     }
     if (result == SOLAR_OS_NATIVE_OK &&
         s->thread->worker_start(&sshd->worker, worker_main, sshd, SSHD_WORKER_STACK, 1) != 0) {
@@ -441,9 +429,8 @@ static void status(sshd_write_fn write, void *user)
     const sshd_t *sshd = server;
     const printer_t printer = {write, user};
     if (!sshd || !sshd->started) return;
-    unsigned clients = 0;
-    for (unsigned i = 0; i < sshd->slot_count; i++) clients += sshd->slots[i].connected ? 1U : 0U;
-    print(&printer, "port %u, clients %u/%u, shells %u/%u\n", (unsigned)sshd->port, clients, sshd->slot_count,
+    print(&printer, "port %u, client %s, shells %u/%u\n", (unsigned)sshd->port,
+          sshd->slot.connected ? "connected" : "none",
           sshd_shell_count(sshd), SSHD_SHELL_MAX);
     print(&printer, "login: public key (%s)%s\n", sshd->authorized_keys, sshd->has_password ? ", password" : "");
     print(&printer, "logins %u, failed attempts %u%s%s\n", (unsigned)sshd->logins, (unsigned)sshd->failures,

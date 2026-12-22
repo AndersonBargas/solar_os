@@ -23,10 +23,6 @@
 #include "solar_os_native_time_abi.h"
 
 #define SSHD_VERSION "SSH-2.0-SolarOS_sshd"
-/* Simultaneous clients. Stock firmware serves one TCP connection per
- * listener name; further slots work only where the firmware lets several
- * names share a TCP port, and are skipped otherwise. */
-#define SSHD_CONN_MAX 3U
 /* Interactive shells, across all clients. SolarOS itself allows four port
  * shells including the serial console. */
 #define SSHD_SHELL_MAX 3U
@@ -89,7 +85,7 @@ typedef struct {
     uint8_t rx[SSHD_BUFFER_SIZE], tx[SSHD_BUFFER_SIZE];
 } sshd_link_t;
 
-/* One place for a client: a TCP listener name and its claim. */
+/* The place for the client: a TCP listener name and its claim. */
 typedef struct {
     bool claimed;
     volatile bool connected; /* Written by the worker; status reads it. */
@@ -131,8 +127,10 @@ typedef struct {
         char path[SFTP_PATH_MAX];
     } behind;
     sshd_shell_t shells[SSHD_SHELL_MAX];
-    unsigned slot_count;               /* Listeners that work on this firmware. */
-    sshd_slot_t slots[SSHD_CONN_MAX];
+    /* The TCP service gives a listener one connection at a time, so the
+     * server has one client; its shells and transfers share the connection. */
+    bool listening;
+    sshd_slot_t slot;
 } sshd_t;
 
 extern const sftp_fs_t sshd_files;
