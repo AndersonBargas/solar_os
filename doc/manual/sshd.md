@@ -17,7 +17,7 @@ modules: the `sshd` job, and the `sshd-core` library that the job depends on.
 
 ```text
 pkg install sshd
-job start sshd [port...] [--password password]
+job start sshd [port] [--password password]
 job status sshd
 job stop sshd
 ```
@@ -63,12 +63,10 @@ output directory and reuses it afterwards.
 ```text
 job start sshd
 job start sshd 2222
-job start sshd 22 2222 2223
 job start sshd --password local-secret
 ```
 
-The default port is `22`. Up to three ports can be given; see
-[Clients at the same time](#clients-at-the-same-time). The first start creates the server's host keys and
+The default port is `22`. The first start creates the server's host keys and
 keeps them in `.ssh/sshd_host_key` on the default volume, so clients see the
 same identity after every restart. `job status sshd` prints the fingerprints
 to compare with the ones a client shows on its first connection:
@@ -130,28 +128,13 @@ relative paths start at the root of the default volume.
 - A transfer does not need a shell, so it is not limited by the three-shell
   bound.
 
-## Clients at the same time
+## Sessions at the same time
 
 One connection carries several channels, for example two shells and a file
 transfer together (`ControlMaster` in OpenSSH).
 
-The server has places for three clients. A TCP port serves one client at a
-time, and another client on the same port is not served until the first
-disconnects. To serve several clients, start the job with several ports and
-give each client its own:
-
-```text
-job start sshd 22 2222 2223
-```
-
-```sh
-ssh -p 2222 user@DEVICE
-```
-
-On firmware whose TCP listeners can share a port, the places that are left
-over all listen on the first port, so `job start sshd` alone serves three
-clients on port 22. `job status sshd` shows the ports and the places in use,
-for example `port 22 2222 2223, clients 1/3`.
+The server has one client at a time: another client is not served until the
+first disconnects. `job status sshd` shows this as `clients 1/1`.
 
 ## Security
 
@@ -176,8 +159,8 @@ The server is written for small devices:
 
 - About 9 KiB of internal RAM while running: one worker task serves every
   connection, file transfer and shell channel.
-- About 9 KiB of PSRAM while no client is connected, and 18 KiB more for
-  each connected client, most of it two 8 KiB packet buffers.
+- About 9 KiB of PSRAM while no client is connected, and 18 KiB more while
+  one is, most of it two 8 KiB packet buffers.
 - 2.5 KiB per file-transfer session, and a 32 KiB block that exists only
   while a file is being uploaded.
 - Each open shell is a normal SolarOS port-shell session with its own task,

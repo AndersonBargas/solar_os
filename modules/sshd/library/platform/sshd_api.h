@@ -7,14 +7,9 @@
 #define SSHD_LIBRARY_ID "sshd-core"
 #define SSHD_LIBRARY_ABI 1U
 #define SSHD_PASSWORD_MAX 64U
-#define SSHD_CLIENT_MAX 3U /* Clients served at the same time. */
 
 typedef struct {
-    /* TCP ports to listen on; none selects 22. Each port serves one client.
-     * Places left over go to the first port, on firmware whose TCP
-     * listeners can share a port. */
-    uint16_t ports[SSHD_CLIENT_MAX];
-    uint32_t port_count;
+    uint16_t port;         /* TCP port; 0 selects 22. */
     const char *password;  /* NULL or "" disables password login. Copied. */
 } sshd_options_t;
 
