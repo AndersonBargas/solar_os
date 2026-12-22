@@ -112,7 +112,9 @@ typedef struct {
 #define SSH_STEP_ACTIVE 1U  /* Bytes moved; stepping again soon is worthwhile. */
 #define SSH_STEP_CLOSED 2U  /* The connection ended; call ssh_conn_close(). */
 
-/* Start serving a freshly accepted transport. The buffers must outlive the
+/* Start serving a transport. It may be a listener that accepts lazily: the
+ * login timer only starts once the transport has moved the first bytes, so
+ * a connection can be opened ahead of its client. The buffers must outlive the
  * connection and hold at least SSH_BUFFER_MIN bytes each; larger buffers
  * allow larger channel data packets (up to capacity - SSH_PACKET_OVERHEAD). */
 void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net,
@@ -122,6 +124,7 @@ unsigned ssh_conn_step(ssh_conn_t *conn, uint32_t now_ms);
 void ssh_conn_close(ssh_conn_t *conn);
 
 /* Introspection for status output. */
+bool ssh_conn_connected(const ssh_conn_t *conn);
 bool ssh_conn_authenticated(const ssh_conn_t *conn);
 const char *ssh_conn_user(const ssh_conn_t *conn);
 unsigned ssh_conn_channel_count(const ssh_conn_t *conn);
@@ -157,6 +160,7 @@ struct ssh_conn {
     uint8_t auth_failures, auth_requests, keepalives;
     bool strict, ext_info, first_kex_done, ignore_next_kex;
     bool service_accepted, authenticated, auth_failure_pending;
+    bool peer_seen;            /* Bytes have moved: a client is really there. */
 
     ssh_cipher_t in, out;
     sshc_sha256_t banner_hash; /* SHA-256 state after V_C and V_S. */

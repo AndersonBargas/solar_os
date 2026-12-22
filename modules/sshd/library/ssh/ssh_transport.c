@@ -123,7 +123,7 @@ static bool rx_version(ssh_conn_t *conn)
 {
     const uint8_t *line = conn->rx + conn->rx_head;
     const size_t available = conn->rx_tail - conn->rx_head;
-    const uint8_t *newline = memchr(line, '\n', available);
+    const uint8_t *newline = ssh_find_byte(line, available, '\n');
     if (!newline) {
         if (available > 255U) ssh_fail(conn, SSH_DISCONNECT_PROTOCOL_ERROR, "identification too long");
         return false;
@@ -289,6 +289,12 @@ unsigned ssh_conn_step(ssh_conn_t *conn, uint32_t now_ms)
 {
     if (conn->phase == SSH_PHASE_CLOSED) return SSH_STEP_CLOSED;
     bool active = tx_flush(conn);
+    if (!conn->peer_seen) {
+        /* Nobody has taken our identification line yet. */
+        if (!active) return conn->phase == SSH_PHASE_CLOSED ? SSH_STEP_CLOSED : 0U;
+        conn->peer_seen = true;
+        conn->opened_ms = conn->last_rx_ms = now_ms;
+    }
     if (conn->phase < SSH_PHASE_CLOSING) {
         if (!conn->authenticated && now_ms - conn->opened_ms > conn->server->login_grace_ms) {
             ssh_fail(conn, SSH_DISCONNECT_BY_APPLICATION, "login timeout");
@@ -314,6 +320,11 @@ void ssh_conn_close(ssh_conn_t *conn)
     if (server->event) server->event(server->user, conn, SSH_EVENT_CLOSED, conn->close_reason ? conn->close_reason : "closed");
     sshc_wipe(conn, sizeof(*conn));
     conn->phase = SSH_PHASE_CLOSED;
+}
+
+bool ssh_conn_connected(const ssh_conn_t *conn)
+{
+    return conn->peer_seen;
 }
 
 bool ssh_conn_authenticated(const ssh_conn_t *conn)
