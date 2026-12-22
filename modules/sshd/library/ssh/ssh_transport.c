@@ -262,8 +262,8 @@ static void keepalive(ssh_conn_t *conn, uint32_t now_ms)
     conn->keepalives++;
 }
 
-void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net,
-                   uint8_t *rx, size_t rx_capacity, uint8_t *tx, size_t tx_capacity, uint32_t now_ms)
+void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net, uint8_t *rx, size_t rx_capacity,
+                   uint8_t *tx, size_t tx_capacity, size_t greeted, uint32_t now_ms)
 {
     memset(conn, 0, sizeof(*conn));
     conn->server = server;
@@ -281,6 +281,8 @@ void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net,
     memcpy(conn->tx, server->version, size);
     memcpy(conn->tx + size, "\r\n", 2);
     conn->tx_tail = (uint32_t)size + 2U;
+    conn->tx_head = (uint32_t)(greeted < size + 2U ? greeted : size + 2U);
+    conn->peer_seen = greeted != 0U;
     conn->phase = SSH_PHASE_VERSION;
     ssh_kex_send_init(conn);
 }

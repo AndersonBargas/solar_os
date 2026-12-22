@@ -116,9 +116,14 @@ typedef struct {
  * login timer only starts once the transport has moved the first bytes, so
  * a connection can be opened ahead of its client. The buffers must outlive the
  * connection and hold at least SSH_BUFFER_MIN bytes each; larger buffers
- * allow larger channel data packets (up to capacity - SSH_PACKET_OVERHEAD). */
-void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net,
-                   uint8_t *rx, size_t rx_capacity, uint8_t *tx, size_t tx_capacity, uint32_t now_ms);
+ * allow larger channel data packets (up to capacity - SSH_PACKET_OVERHEAD).
+ *
+ * An embedder that would rather not hold buffers for a client that is not
+ * there yet can offer the identification line itself (server->version
+ * followed by CR LF) and open the connection once the transport takes some
+ * of it: greeted is the number of its bytes already sent, otherwise 0. */
+void ssh_conn_open(ssh_conn_t *conn, const ssh_server_t *server, void *net, uint8_t *rx, size_t rx_capacity,
+                   uint8_t *tx, size_t tx_capacity, size_t greeted, uint32_t now_ms);
 unsigned ssh_conn_step(ssh_conn_t *conn, uint32_t now_ms);
 /* Close every stream and wipe key material. Safe on any opened connection. */
 void ssh_conn_close(ssh_conn_t *conn);

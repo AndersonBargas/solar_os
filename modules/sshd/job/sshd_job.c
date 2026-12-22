@@ -1,9 +1,9 @@
 /* The sshd job: a thin front end that owns the command line and starts the
  * SSH server in the sshd-core library.
  *
- *   job start sshd [port] [--password password]
+ *   job start sshd [port...] [--password password]
  *
- * The same shape as the telnetd job's command line. */
+ * The same shape as the telnetd job's command line, with more ports. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -46,7 +46,7 @@ static int start(int argc, char **argv)
             if (!*options.password || strlen(options.password) >= SSHD_PASSWORD_MAX) {
                 return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
             }
-        } else if (options.port || !parse_port(argv[i], &options.port)) {
+        } else if (options.port_count >= SSHD_CLIENT_MAX || !parse_port(argv[i], &options.ports[options.port_count++])) {
             return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
         }
     }

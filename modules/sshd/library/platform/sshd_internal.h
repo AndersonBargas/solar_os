@@ -25,7 +25,8 @@
 /* Simultaneous clients. Stock firmware serves one TCP connection per
  * listener name; further slots work only where the firmware lets several
  * names share a TCP port, and are skipped otherwise. */
-#define SSHD_CONN_MAX 3U
+#define SSHD_VERSION "SSH-2.0-SolarOS_sshd"
+#define SSHD_CONN_MAX SSHD_CLIENT_MAX
 /* Interactive shells, across all clients. SolarOS itself allows four port
  * shells including the serial console. */
 #define SSHD_SHELL_MAX 3U
@@ -82,20 +83,26 @@ typedef struct {
     uint8_t input_bytes[SSHD_SHELL_INPUT], output_bytes[SSHD_SHELL_OUTPUT];
 } sshd_shell_t;
 
-/* One client connection: a TCP listener name, its claim and the engine. */
+/* What one connected client needs; it exists only while the client does. */
+typedef struct {
+    ssh_conn_t conn;
+    uint8_t rx[SSHD_BUFFER_SIZE], tx[SSHD_BUFFER_SIZE];
+} sshd_link_t;
+
+/* One place for a client: a TCP listener name and its claim. */
 typedef struct {
     bool claimed;
+    volatile bool connected; /* Written by the worker; status reads it. */
+    uint16_t tcp_port;
     solar_os_native_handle_t port;
     uint32_t retry_ms;
     char name[12];
-    ssh_conn_t conn;
-    uint8_t rx[SSHD_BUFFER_SIZE], tx[SSHD_BUFFER_SIZE];
+    sshd_link_t *link;       /* Worker only. */
 } sshd_slot_t;
 
 typedef struct {
     sshd_services_t services;
     uint32_t lease;
-    uint16_t port;
     bool started, has_password;
     uint8_t password_hash[32];
     volatile uint32_t stopping;
@@ -124,7 +131,8 @@ typedef struct {
         char path[SFTP_PATH_MAX];
     } behind;
     sshd_shell_t shells[SSHD_SHELL_MAX];
-    sshd_slot_t *slots[SSHD_CONN_MAX]; /* Allocated per working listener. */
+    unsigned slot_count;               /* Listeners that work on this firmware. */
+    sshd_slot_t slots[SSHD_CONN_MAX];
 } sshd_t;
 
 extern const sftp_fs_t sshd_files;

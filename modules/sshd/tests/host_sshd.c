@@ -410,7 +410,7 @@ int main(int argc, char **argv)
         if (client < 0) continue;
         fcntl(client, F_SETFL, O_NONBLOCK);
         setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-        ssh_conn_open(&conn, &server, &client, rx, sizeof(rx), tx, sizeof(tx), now_ms());
+        ssh_conn_open(&conn, &server, &client, rx, sizeof(rx), tx, sizeof(tx), 0, now_ms());
         unsigned long steps = 0, idle = 0;
         for (;;) {
             const unsigned result = ssh_conn_step(&conn, now_ms());

@@ -17,7 +17,7 @@ modules: the `sshd` job, and the `sshd-core` library that the job depends on.
 
 ```text
 pkg install sshd
-job start sshd [port] [--password password]
+job start sshd [port...] [--password password]
 job status sshd
 job stop sshd
 ```
@@ -33,10 +33,11 @@ scp -r user@DEVICE:/projects ./projects
 
 ## Install
 
-`pkg install sshd` installs the job and its library from the active
-native-module repository; see [Native ELF modules](native-modules.md). The
-package needs a firmware built with native modules and the TCP byte-stream
-service, which the `full` flavor includes, and a board with PSRAM.
+The server is not part of the firmware image. `pkg install sshd` installs
+the job and its library from the active native-module repository; see
+[Native ELF modules](native-modules.md). The package needs a firmware built
+with native modules and the TCP byte-stream service, which the `full` flavor
+includes, and a board with PSRAM.
 
 To build the package yourself and serve it from your own repository:
 
@@ -62,16 +63,18 @@ output directory and reuses it afterwards.
 ```text
 job start sshd
 job start sshd 2222
+job start sshd 22 2222 2223
 job start sshd --password local-secret
 ```
 
-The default port is `22`. The first start creates the server's host keys and
+The default port is `22`. Up to three ports can be given; see
+[Clients at the same time](#clients-at-the-same-time). The first start creates the server's host keys and
 keeps them in `.ssh/sshd_host_key` on the default volume, so clients see the
 same identity after every restart. `job status sshd` prints the fingerprints
 to compare with the ones a client shows on its first connection:
 
 ```text
-port 22, clients 1/3, shells 1/3
+port 22, clients 1/1, shells 1/3
 login: public key (/.ssh/authorized_keys)
 logins 4, failed attempts 0, last user user
 host key ssh-ed25519 SHA256:...
@@ -129,12 +132,26 @@ relative paths start at the root of the default volume.
 
 ## Clients at the same time
 
-One connection carries several channels, for example a shell and file
-transfers together (`ControlMaster` in OpenSSH). Up to three clients connect
-at the same time on firmware where TCP listeners can share a port; older
-firmware serves one client at a time, and further clients are not served
-until it disconnects. `job status sshd` shows the bound as `clients N/3` or
-`clients N/1`.
+One connection carries several channels, for example two shells and a file
+transfer together (`ControlMaster` in OpenSSH).
+
+The server has places for three clients. A TCP port serves one client at a
+time, and another client on the same port is not served until the first
+disconnects. To serve several clients, start the job with several ports and
+give each client its own:
+
+```text
+job start sshd 22 2222 2223
+```
+
+```sh
+ssh -p 2222 user@DEVICE
+```
+
+On firmware whose TCP listeners can share a port, the places that are left
+over all listen on the first port, so `job start sshd` alone serves three
+clients on port 22. `job status sshd` shows the ports and the places in use,
+for example `port 22 2222 2223, clients 1/3`.
 
 ## Security
 
@@ -159,8 +176,9 @@ The server is written for small devices:
 
 - About 9 KiB of internal RAM while running: one worker task serves every
   connection, file transfer and shell channel.
-- About 64 KiB of PSRAM for the three connection slots and shell buffers,
-  plus 2.5 KiB per file-transfer session and a 32 KiB block that exists only
+- About 9 KiB of PSRAM while no client is connected, and 18 KiB more for
+  each connected client, most of it two 8 KiB packet buffers.
+- 2.5 KiB per file-transfer session, and a 32 KiB block that exists only
   while a file is being uploaded.
 - Each open shell is a normal SolarOS port-shell session with its own task,
   as for any other remote or serial shell.
