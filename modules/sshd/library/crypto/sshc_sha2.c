@@ -62,6 +62,17 @@ static void sha256_block(uint32_t state[8], const uint8_t block[64])
     for (unsigned i = 0; i < 8; i++) state[i] += s[i];
 }
 
+/* SHA-512 hashes secrets (the Ed25519 nonce, HMAC keys). The Xtensa compiler
+ * turns the carry of a plain 64-bit addition into a conditional branch, which
+ * would make the running time depend on the data, so sums are spelled out in
+ * 32-bit halves, where the carry is a set-on-less-than instruction. */
+static inline uint64_t add64(uint64_t a, uint64_t b)
+{
+    const uint32_t low = (uint32_t)a + (uint32_t)b;
+    const uint32_t high = (uint32_t)(a >> 32) + (uint32_t)(b >> 32) + (low < (uint32_t)b);
+    return (uint64_t)high << 32 | low;
+}
+
 static void sha512_block(uint64_t state[8], const uint8_t block[128])
 {
     uint64_t w[16], s[8];
@@ -74,17 +85,17 @@ static void sha512_block(uint64_t state[8], const uint8_t block[128])
             const uint64_t w15 = w[(i + 1) & 15], w2 = w[(i + 14) & 15];
             const uint64_t s0 = ROR64(w15, 1) ^ ROR64(w15, 8) ^ (w15 >> 7);
             const uint64_t s1 = ROR64(w2, 19) ^ ROR64(w2, 61) ^ (w2 >> 6);
-            wi = w[i & 15] = w[i & 15] + s0 + w[(i + 9) & 15] + s1;
+            wi = w[i & 15] = add64(add64(w[i & 15], s0), add64(w[(i + 9) & 15], s1));
         }
         const uint64_t e = s[4], a = s[0];
-        const uint64_t t1 = s[7] + (ROR64(e, 14) ^ ROR64(e, 18) ^ ROR64(e, 41)) +
-            ((e & s[5]) ^ (~e & s[6])) + K512[i] + wi;
-        const uint64_t t2 = (ROR64(a, 28) ^ ROR64(a, 34) ^ ROR64(a, 39)) +
-            ((a & s[1]) ^ (a & s[2]) ^ (s[1] & s[2]));
-        s[7] = s[6]; s[6] = s[5]; s[5] = s[4]; s[4] = s[3] + t1;
-        s[3] = s[2]; s[2] = s[1]; s[1] = s[0]; s[0] = t1 + t2;
+        const uint64_t t1 = add64(add64(add64(s[7], ROR64(e, 14) ^ ROR64(e, 18) ^ ROR64(e, 41)),
+                                        add64((e & s[5]) ^ (~e & s[6]), K512[i])), wi);
+        const uint64_t t2 = add64(ROR64(a, 28) ^ ROR64(a, 34) ^ ROR64(a, 39),
+                                  (a & s[1]) ^ (a & s[2]) ^ (s[1] & s[2]));
+        s[7] = s[6]; s[6] = s[5]; s[5] = s[4]; s[4] = add64(s[3], t1);
+        s[3] = s[2]; s[2] = s[1]; s[1] = s[0]; s[0] = add64(t1, t2);
     }
-    for (unsigned i = 0; i < 8; i++) state[i] += s[i];
+    for (unsigned i = 0; i < 8; i++) state[i] = add64(state[i], s[i]);
 }
 
 void sshc_sha256_init(sshc_sha256_t *ctx)
