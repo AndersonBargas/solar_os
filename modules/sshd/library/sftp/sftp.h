@@ -49,7 +49,12 @@ typedef struct {
     int (*list)(void *fs, const char *path, uint64_t *cursor, char *name, sftp_stat_t *out);
     /* *count == 0 with SFTP_OK means end of file. */
     int (*read_at)(void *fs, const char *path, uint64_t offset, uint8_t *out, size_t capacity, size_t *count);
+    /* May return before the data is stored; see settle. */
     int (*write_at)(void *fs, const char *path, uint64_t offset, const uint8_t *data, size_t size);
+    /* Optional. Called when a file handle is closed: store whatever write_at
+     * still holds for the file and return the first error since the last
+     * call. Without it, write_at must store data before it returns. */
+    int (*settle)(void *fs, const char *path);
     /* Create an empty file, or empty an existing one. */
     int (*create)(void *fs, const char *path);
     int (*truncate)(void *fs, const char *path, uint64_t size);

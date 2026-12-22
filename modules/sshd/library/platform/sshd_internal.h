@@ -31,6 +31,10 @@
 #define SSHD_SHELL_MAX 3U
 /* Packet buffer per direction and connection. */
 #define SSHD_BUFFER_SIZE 8192U
+/* The fs service opens, syncs and closes the file on every write, which
+ * costs far more than the write itself. Uploads are gathered into blocks of
+ * this size first: one SFTP write request of the usual client. */
+#define SSHD_WRITE_BEHIND 32768U
 #define SSHD_SHELL_INPUT 256U
 #define SSHD_SHELL_OUTPUT 2048U
 #define SSHD_WORKER_STACK 12288U
@@ -109,11 +113,21 @@ typedef struct {
         bool more;
         solar_os_native_fs_entry_v1_t entries[SSHD_LIST_BATCH];
     } list;
+    /* Write-behind for one uploading file; see sshd_files.c. */
+    struct {
+        uint8_t *data;   /* SSHD_WRITE_BEHIND bytes, held only during an upload. */
+        uint32_t size;
+        uint64_t offset;
+        int error;       /* First SFTP_* failure not yet reported. */
+        char path[SFTP_PATH_MAX];
+    } behind;
     sshd_shell_t shells[SSHD_SHELL_MAX];
     sshd_slot_t *slots[SSHD_CONN_MAX]; /* Allocated per working listener. */
 } sshd_t;
 
 extern const sftp_fs_t sshd_files;
+/* Store pending file data and give its buffer back. */
+void sshd_files_release(sshd_t *sshd);
 
 uint32_t sshd_now_ms(const sshd_t *sshd);
 /* Wake the worker from another task. */

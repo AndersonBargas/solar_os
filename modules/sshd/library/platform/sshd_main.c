@@ -87,7 +87,9 @@ static bool password_valid(void *user, const char *username, ssh_view_t password
 
 static void sftp_release(void *owner, void *sftp)
 {
-    const sshd_t *sshd = owner;
+    sshd_t *sshd = owner;
+    /* A session that ends without closing its file still stores it. */
+    sshd_files_release(sshd);
     sshd->services.memory->free(sftp);
 }
 
@@ -281,6 +283,7 @@ static bool teardown(sshd_t *sshd)
         s->memory->free(slot);
         sshd->slots[i] = NULL;
     }
+    sshd_files_release(sshd);
     /* Shell tasks stop on their own schedule; give them a moment. */
     for (unsigned tries = 0; !sshd_shells_stop(sshd); tries++) {
         if (tries >= 60U) return false;
