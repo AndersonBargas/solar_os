@@ -120,6 +120,19 @@ class LauncherTests(unittest.TestCase):
             command = qemu.qemu_command(Path("qemu"), "qemu_esp32s3", project / "flash.bin", storage=project / "path with,comma")
             self.assertIn("solar-os-hostfs.root=" + str(project / "path with,,comma"), command)
 
+    def test_forwards_host_ports_to_the_guest_on_loopback_only(self):
+        image = Path("build/flash.bin")
+        command = qemu.qemu_command(Path("qemu"), "qemu_esp32s3_rgb", image, forward="2222:22, 8080:80")
+        self.assertEqual(command[command.index("-nic") + 1],
+            "user,model=open_eth,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80")
+        plain = qemu.qemu_command(Path("qemu"), "qemu_esp32s3_rgb", image)
+        self.assertEqual(plain[plain.index("-nic") + 1], "user,model=open_eth")
+        for bad in ("22", "0:22", "2222:70000", "2222:22:tcp", "ssh:22", "0.0.0.0:2222:22"):
+            with self.assertRaises(ValueError):
+                qemu.qemu_command(Path("qemu"), "qemu_esp32s3_rgb", image, forward=bad)
+        with self.assertRaises(ValueError):
+            qemu.qemu_command(Path("qemu"), "qemu_esp32s3", image, forward="2222:22")
+
     def test_headless_has_console_and_no_display_or_network(self):
         command = qemu.qemu_command(Path("qemu"), "qemu_esp32s3", Path("build/flash.bin"))
         self.assertEqual(command[command.index("-display") + 1], "none")
