@@ -3,6 +3,9 @@
  *
  *   host_sshd PORT AUTHORIZED_KEYS [PASSWORD]
  *
+ * The sftp subsystem serves the directory named by HOST_SSHD_ROOT (default
+ * the current directory) as "/".
+ *
  * Serves one connection at a time and exits after the first one closes when
  * HOST_SSHD_ONCE is set. Not a secure server; test use only. */
 #include <errno.h>
@@ -18,6 +21,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <dirent.h>
+#include <sys/stat.h>
+
+#include "sftp.h"
 #include "ssh.h"
 #include "ssh_keys.h"
 #include "sshc_25519.h"
@@ -158,10 +165,162 @@ static const ssh_stream_ops_t process_ops = {
     .window = process_window, .write = process_write, .read = process_read, .eof = process_eof, .close = process_close,
 };
 
+/* ---- SFTP over the host filesystem, rooted at a directory ---- */
+
+static const char *root = ".";
+
+static const char *host_path(const char *path, char *out, size_t capacity)
+{
+    snprintf(out, capacity, "%s%s", root, path);
+    return out;
+}
+
+static int host_error(void)
+{
+    return errno == ENOENT || errno == ENOTDIR ? SFTP_NO_SUCH_FILE
+         : errno == EACCES || errno == EPERM ? SFTP_PERMISSION_DENIED : SFTP_FAILURE;
+}
+
+static void host_fill(const struct stat *st, sftp_stat_t *out)
+{
+    out->size = (uint64_t)st->st_size;
+    out->modified_seconds = st->st_mtime;
+    out->directory = S_ISDIR(st->st_mode);
+}
+
+static int host_stat(void *fs, const char *path, sftp_stat_t *out)
+{
+    char real[1024];
+    struct stat st;
+    (void)fs;
+    if (stat(host_path(path, real, sizeof(real)), &st) != 0) return host_error();
+    host_fill(&st, out);
+    return SFTP_OK;
+}
+
+static int host_list(void *fs, const char *path, uint64_t *cursor, char *name, sftp_stat_t *out)
+{
+    char real[1024], child[1400];
+    (void)fs;
+    DIR *dir = opendir(host_path(path, real, sizeof(real)));
+    if (!dir) return host_error();
+    struct dirent *entry;
+    uint64_t index = 0;
+    int result = SFTP_EOF;
+    while ((entry = readdir(dir)) != NULL) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") || strlen(entry->d_name) >= SFTP_PATH_MAX) continue;
+        if (index++ < *cursor) continue;
+        struct stat st;
+        snprintf(child, sizeof(child), "%s/%s", real, entry->d_name);
+        memset(out, 0, sizeof(*out));
+        if (stat(child, &st) == 0) host_fill(&st, out);
+        strcpy(name, entry->d_name);
+        *cursor = index;
+        result = SFTP_OK;
+        break;
+    }
+    closedir(dir);
+    return result;
+}
+
+static int host_read_at(void *fs, const char *path, uint64_t offset, uint8_t *out, size_t capacity, size_t *count)
+{
+    char real[1024];
+    (void)fs;
+    const int fd = open(host_path(path, real, sizeof(real)), O_RDONLY);
+    if (fd < 0) return host_error();
+    const ssize_t n = pread(fd, out, capacity, (off_t)offset);
+    close(fd);
+    if (n < 0) return SFTP_FAILURE;
+    *count = (size_t)n;
+    return SFTP_OK;
+}
+
+static int host_write_at(void *fs, const char *path, uint64_t offset, const uint8_t *data, size_t size)
+{
+    char real[1024];
+    (void)fs;
+    const int fd = open(host_path(path, real, sizeof(real)), O_WRONLY);
+    if (fd < 0) return host_error();
+    const ssize_t n = pwrite(fd, data, size, (off_t)offset);
+    close(fd);
+    return n == (ssize_t)size ? SFTP_OK : SFTP_FAILURE;
+}
+
+static int host_create(void *fs, const char *path)
+{
+    char real[1024];
+    (void)fs;
+    const int fd = open(host_path(path, real, sizeof(real)), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return host_error();
+    close(fd);
+    return SFTP_OK;
+}
+
+static int host_truncate(void *fs, const char *path, uint64_t size)
+{
+    char real[1024];
+    (void)fs;
+    return truncate(host_path(path, real, sizeof(real)), (off_t)size) == 0 ? SFTP_OK : host_error();
+}
+
+static int host_mkdir(void *fs, const char *path)
+{
+    char real[1024];
+    (void)fs;
+    return mkdir(host_path(path, real, sizeof(real)), 0755) == 0 ? SFTP_OK : host_error();
+}
+
+static int host_remove(void *fs, const char *path, bool directory)
+{
+    char real[1024];
+    (void)fs;
+    host_path(path, real, sizeof(real));
+    return (directory ? rmdir(real) : unlink(real)) == 0 ? SFTP_OK : host_error();
+}
+
+static int host_rename(void *fs, const char *from, const char *to, bool replace)
+{
+    char real_from[1024], real_to[1024];
+    struct stat st;
+    (void)fs;
+    host_path(from, real_from, sizeof(real_from));
+    host_path(to, real_to, sizeof(real_to));
+    if (!replace && stat(real_to, &st) == 0) return SFTP_FAILURE;
+    return rename(real_from, real_to) == 0 ? SFTP_OK : host_error();
+}
+
+static const sftp_fs_t host_fs = {
+    .stat = host_stat, .list = host_list, .read_at = host_read_at, .write_at = host_write_at,
+    .create = host_create, .truncate = host_truncate, .mkdir = host_mkdir, .remove = host_remove,
+    .rename = host_rename,
+};
+
+static void sftp_release(void *owner, void *sftp)
+{
+    (void)owner;
+    free(sftp);
+}
+
+static const sftp_config_t sftp_config = {
+    .fs = &host_fs,
+    .home = "/",
+    .max_read = BUFFER_SIZE - SSH_PACKET_OVERHEAD - SFTP_DATA_OVERHEAD - 16U,
+    .release = sftp_release,
+};
+
 static bool stream_open(void *user, const ssh_stream_request_t *request, const ssh_stream_ops_t **ops, void **stream)
 {
     (void)user;
-    if (request->kind == SSH_STREAM_SUBSYSTEM) return false;
+    if (request->kind == SSH_STREAM_SUBSYSTEM) {
+        if (strcmp(request->command, "sftp") != 0) return false;
+        sftp_t *sftp = malloc(sizeof(*sftp));
+        sftp_init(sftp, &sftp_config);
+        *ops = &sftp_stream_ops;
+        *stream = sftp;
+        fprintf(stderr, "host_sshd: sftp session, %zu bytes\n", sizeof(*sftp));
+        return true;
+    }
     int to_child[2], from_child[2];
     if (pipe(to_child) != 0 || pipe(from_child) != 0) return false;
     const pid_t pid = fork();
@@ -209,6 +368,7 @@ int main(int argc, char **argv)
         fclose(file);
     }
     password = argc > 3 ? argv[3] : NULL;
+    if (getenv("HOST_SSHD_ROOT")) root = getenv("HOST_SSHD_ROOT");
     signal(SIGPIPE, SIG_IGN);
 
     static ssh_host_keys_t keys;
