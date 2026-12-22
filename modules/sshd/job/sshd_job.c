@@ -1,7 +1,9 @@
 /* The sshd job: a thin front end that owns the command line and starts the
  * SSH server in the sshd-core library.
  *
- *   job start sshd [--port PORT] [--password PASSWORD] */
+ *   job start sshd [port] [--password password]
+ *
+ * The same shape as the telnetd job's command line. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -38,13 +40,13 @@ static int start(int argc, char **argv)
 {
     sshd_options_t options = {0};
     for (int i = 1; i < argc; i++) {
-        const bool has_value = i + 1 < argc;
-        if (has_value && text_equal(argv[i], "--port")) {
-            if (!parse_port(argv[++i], &options.port)) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
-        } else if (has_value && text_equal(argv[i], "--password")) {
-            options.password = argv[++i];
-            if (strlen(options.password) >= SSHD_PASSWORD_MAX) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
-        } else {
+        if (text_equal(argv[i], "--password")) {
+            if (++i >= argc || options.password) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
+            options.password = argv[i];
+            if (!*options.password || strlen(options.password) >= SSHD_PASSWORD_MAX) {
+                return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
+            }
+        } else if (options.port || !parse_port(argv[i], &options.port)) {
             return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
         }
     }

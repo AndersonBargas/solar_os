@@ -256,6 +256,7 @@ This is the canonical documentation used by GitHub, the generated solar-os.eu we
 - [Network interfaces, routing, Wi-Fi, WireGuard, and APIs](network.md) — Connect, inspect, and communicate over installed network services
 - [Open Sound Control](osc.md) — Discover streams and parameters, receive commands and publish named OSC bindings over UDP or TCP
 - [SSH identity keys](ssh_keys.md) — Inspect, share, generate, and remove the default SSH key pair
+- [SSH server (sshd)](sshd.md) — Install and run the sshd package: encrypted remote shells and SFTP/scp file transfer
 
 ## Hardware and expansion
 
