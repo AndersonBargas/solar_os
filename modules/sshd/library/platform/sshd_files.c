@@ -36,6 +36,7 @@ static int files_list(void *fs, const char *path, uint64_t *cursor, char *name, 
     sshd_t *sshd = fs;
     uint64_t position = *cursor >> 8;
     uint32_t index = (uint32_t)(*cursor & 0xffU);
+    if (*cursor == 0U) sshd->list.count = 0; /* A new listing never reuses old entries. */
     for (;;) {
         if (sshd->list.cursor != position || !ssh_text_equal(sshd->list.path, path) || sshd->list.count == 0U) {
             sshd->list.count = 0;
@@ -77,7 +78,8 @@ static int files_write_at(void *fs, const char *path, uint64_t offset, const uin
 
 static int files_create(void *fs, const char *path)
 {
-    const sshd_t *sshd = fs;
+    sshd_t *sshd = fs;
+    sshd->list.count = 0;
     return result_of(sshd->services.fs->write(path, "", 0, false));
 }
 
@@ -89,7 +91,8 @@ static int files_truncate(void *fs, const char *path, uint64_t size)
 
 static int files_mkdir(void *fs, const char *path)
 {
-    const sshd_t *sshd = fs;
+    sshd_t *sshd = fs;
+    sshd->list.count = 0;
     return result_of(sshd->services.fs->mkdir(path, false, false));
 }
 
