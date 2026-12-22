@@ -53,13 +53,15 @@ def run_qemu(source, target, env):
         if control_mode == "qmp" and sys.platform == "win32":
             raise ValueError("The QEMU control socket requires Linux/macOS or WSL")
         control = control_mode == "qmp"
+        forward = os.environ.get("SOLAROS_QEMU_FORWARD") or env.GetProjectOption("custom_qemu_forward", "")
         environment = qemu_environment(display)
         command = qemu_command(executable, env["PIOENV"], image, pointer_mode, uart0_mode, storage, audio, zoom,
-                               control)
+                               control, forward)
         prepare_uart0(build, uart0_mode)
         if storage is not None:
             print(f"SolarOS /host directory: {storage}", flush=True)
         if audio != "off": print(f"SolarOS audio output: {audio}", flush=True)
+        if forward: print(f"SolarOS TCP ports forwarded from 127.0.0.1: {forward}", flush=True)
         if control:
             print(f"SolarOS QEMU control socket (QMP): {build / QMP_SOCKET}", flush=True)
         if uart0_mode == "pty":

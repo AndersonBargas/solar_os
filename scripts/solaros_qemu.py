@@ -129,10 +129,21 @@ def launch_qemu(command: list[str], build: Path, environment: dict[str, str] | N
                                env=environment)
 
 
+def forward_rules(forward: str) -> list[str]:
+    """QEMU hostfwd rules for 'HOST_PORT:GUEST_PORT' pairs, on loopback only."""
+    rules = []
+    for pair in forward.replace(",", " ").split():
+        ports = pair.split(":")
+        if len(ports) != 2 or not all(port.isdigit() and 0 < int(port) < 65536 for port in ports):
+            raise ValueError(f"QEMU port forward must be HOST_PORT:GUEST_PORT, not '{pair}'")
+        rules.append(f"tcp:127.0.0.1:{int(ports[0])}-:{int(ports[1])}")
+    return rules
+
+
 def qemu_command(executable: Path, board: str, image: Path,
                  pointer_mode: str = "touch", uart0_mode: str = DEFAULT_UART0_MODE,
                  storage: Path | None = None, audio: str = "off", zoom: int = 2,
-                 control: bool = False) -> list[str]:
+                 control: bool = False, forward: str = "") -> list[str]:
     if board not in QEMU_BOARDS:
         raise ValueError(f"Not a QEMU board: {board}")
     graphical = board in QEMU_GRAPHICAL_BOARDS
@@ -171,8 +182,10 @@ def qemu_command(executable: Path, board: str, image: Path,
         command += ["-qmp", f"unix:{QMP_SOCKET},server=on,wait=off"]
     if graphical:
         command += ["-global", "solar-os-input.absolute=" + ("on" if pointer_mode == "touch" else "off"),
-                    "-nic", "user,model=open_eth"]
+                    "-nic", "user,model=open_eth" + "".join(",hostfwd=" + rule for rule in forward_rules(forward))]
     else:
+        if forward:
+            raise ValueError(f"QEMU board {board} has no network to forward ports to")
         command += ["-nic", "none"]
     if storage is not None:
         command += ["-global", "solar-os-hostfs.root=" + str(storage).replace(",", ",,")]

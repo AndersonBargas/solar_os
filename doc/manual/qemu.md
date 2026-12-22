@@ -309,6 +309,21 @@ has an address, SolarOS reports it as a connected Wi-Fi station with the SSID
 
 Run `ntp` once after boot to set the clock.
 
+The guest reaches the host and the internet, but nothing reaches the guest
+until a port is forwarded to it. Set `custom_qemu_forward` in the target's
+`platformio.ini` environment, or `SOLAROS_QEMU_FORWARD` for one run, to pairs
+of `HOST_PORT:GUEST_PORT`. Each host port listens on `127.0.0.1` only:
+
+```sh
+SOLAROS_QEMU_FORWARD="2222:22 8080:80" pio run -e qemu_esp32s3_rgb -t qemu
+ssh -p 2222 user@127.0.0.1
+```
+
+The second line assumes an SSH server in the guest, such as the `sshd`
+package.
+
+The guest sees the host as `10.0.2.2`.
+
 ### Debugging the network
 
 To record packets when launching QEMU manually, replace
