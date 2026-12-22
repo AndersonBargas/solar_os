@@ -336,13 +336,14 @@ static int stop(void)
 static int start(uint32_t lease, const sshd_options_t *options)
 {
     if (server) return SOLAR_OS_NATIVE_ERROR_INVALID_STATE;
-    if (!options || !lease || options->port_count > SSHD_CONN_MAX) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
+    if (!options || !lease) return SOLAR_OS_NATIVE_ERROR_INVALID_ARGUMENT;
     sshd_services_t services;
     if (!services_resolve(&services)) return SOLAR_OS_NATIVE_ERROR_NOT_SUPPORTED;
     sshd_t *sshd = services.memory->alloc(sizeof(*sshd));
     if (!sshd) return SOLAR_OS_NATIVE_ERROR_NO_MEMORY;
     memset(sshd, 0, sizeof(*sshd));
     sshd->services = services;
+    sshd->port = options->port ? options->port : 22;
     sshd->lease = lease;
     server = sshd;
     if (options->password && options->password[0]) {
@@ -381,18 +382,16 @@ static int start(uint32_t lease, const sshd_options_t *options)
         .event = event,
     };
 
-    /* One place per requested port, which must all work. The places left
-     * over share the first port; that only works on firmware that lets
-     * several listener names use one TCP port. */
-    const unsigned requested = options->port_count ? options->port_count : 1U;
+    /* The first listener must work. The others only exist on firmware that
+     * lets several listener names share a TCP port; elsewhere the server
+     * has one client at a time. */
     for (unsigned i = 0; i < SSHD_CONN_MAX && result == SOLAR_OS_NATIVE_OK; i++) {
         sshd_slot_t *slot = &sshd->slots[i];
         memcpy(slot->name, "sshd0", 6);
         slot->name[4] = (char)('0' + i);
-        slot->tcp_port = i < options->port_count ? options->ports[i] : i ? sshd->slots[0].tcp_port : 22;
-        const int listening = s->tcp->listen(slot->name, slot->tcp_port);
+        const int listening = s->tcp->listen(slot->name, sshd->port);
         if (listening != SOLAR_OS_NATIVE_OK) {
-            if (i < requested) result = listening;
+            if (i == 0U) result = listening;
             break;
         }
         sshd->slot_count = i + 1U;
@@ -444,14 +443,7 @@ static void status(sshd_write_fn write, void *user)
     if (!sshd || !sshd->started) return;
     unsigned clients = 0;
     for (unsigned i = 0; i < sshd->slot_count; i++) clients += sshd->slots[i].connected ? 1U : 0U;
-    print(&printer, "port");
-    for (unsigned i = 0; i < sshd->slot_count; i++) {
-        /* Places that share a port follow it in the list. */
-        if (i == 0U || sshd->slots[i].tcp_port != sshd->slots[0].tcp_port) {
-            print(&printer, " %u", (unsigned)sshd->slots[i].tcp_port);
-        }
-    }
-    print(&printer, ", clients %u/%u, shells %u/%u\n", clients, sshd->slot_count,
+    print(&printer, "port %u, clients %u/%u, shells %u/%u\n", (unsigned)sshd->port, clients, sshd->slot_count,
           sshd_shell_count(sshd), SSHD_SHELL_MAX);
     print(&printer, "login: public key (%s)%s\n", sshd->authorized_keys, sshd->has_password ? ", password" : "");
     print(&printer, "logins %u, failed attempts %u%s%s\n", (unsigned)sshd->logins, (unsigned)sshd->failures,

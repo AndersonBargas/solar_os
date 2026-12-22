@@ -22,11 +22,11 @@
 #include "solar_os_native_thread_abi.h"
 #include "solar_os_native_time_abi.h"
 
+#define SSHD_VERSION "SSH-2.0-SolarOS_sshd"
 /* Simultaneous clients. Stock firmware serves one TCP connection per
  * listener name; further slots work only where the firmware lets several
  * names share a TCP port, and are skipped otherwise. */
-#define SSHD_VERSION "SSH-2.0-SolarOS_sshd"
-#define SSHD_CONN_MAX SSHD_CLIENT_MAX
+#define SSHD_CONN_MAX 3U
 /* Interactive shells, across all clients. SolarOS itself allows four port
  * shells including the serial console. */
 #define SSHD_SHELL_MAX 3U
@@ -93,7 +93,6 @@ typedef struct {
 typedef struct {
     bool claimed;
     volatile bool connected; /* Written by the worker; status reads it. */
-    uint16_t tcp_port;
     solar_os_native_handle_t port;
     uint32_t retry_ms;
     char name[12];
@@ -103,6 +102,7 @@ typedef struct {
 typedef struct {
     sshd_services_t services;
     uint32_t lease;
+    uint16_t port;
     bool started, has_password;
     uint8_t password_hash[32];
     volatile uint32_t stopping;
