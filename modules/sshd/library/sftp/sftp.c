@@ -51,7 +51,7 @@ static bool resolve(const sftp_t *sftp, ssh_view_t given, char out[SFTP_PATH_MAX
         if (part == 2U && given.data[at] == '.' && given.data[at + 1U] == '.') {
             while (size && out[--size] != '/') {}
         } else if (part != 0U && !(part == 1U && given.data[at] == '.')) {
-            if (memchr(given.data + at, '\0', part) || size + 1U + part >= SFTP_PATH_MAX) return false;
+            if (ssh_find_byte(given.data + at, part, 0) || size + 1U + part >= SFTP_PATH_MAX) return false;
             out[size++] = '/';
             memcpy(out + size, given.data + at, part);
             size += part;
@@ -95,12 +95,23 @@ static void put_attrs(ssh_writer_t *w, const sftp_stat_t *stat)
     ssh_put_u32(w, (uint32_t)stat->modified_seconds);
 }
 
+/* Decimal text of a 64-bit value by long division over 16-bit pieces, so
+ * that no 64-bit division helper is needed. */
 static void put_decimal(ssh_writer_t *w, uint64_t value, unsigned width, char pad)
 {
+    uint32_t pieces[4] = {(uint32_t)(value >> 48), (uint32_t)(value >> 32) & 0xffffU,
+                          (uint32_t)(value >> 16) & 0xffffU, (uint32_t)value & 0xffffU};
     char digits[20];
     unsigned count = 0;
-    do digits[count++] = (char)('0' + value % 10U);
-    while ((value /= 10U) != 0U);
+    do {
+        uint32_t remainder = 0;
+        for (unsigned i = 0; i < 4U; i++) {
+            const uint32_t current = remainder << 16 | pieces[i];
+            pieces[i] = current / 10U;
+            remainder = current % 10U;
+        }
+        digits[count++] = (char)('0' + remainder);
+    } while (pieces[0] | pieces[1] | pieces[2] | pieces[3]);
     for (unsigned i = count; i < width; i++) ssh_put_u8(w, (uint8_t)pad);
     while (count) ssh_put_u8(w, (uint8_t)digits[--count]);
 }
@@ -114,13 +125,16 @@ static void put_longname(ssh_writer_t *w, const char *name, const sftp_stat_t *s
     ssh_put_raw(w, "    1 root     root     ", 24);
     put_decimal(w, stat->size, 10, ' ');
     /* Days since 1970-03-01 to a civil date (Howard Hinnant's algorithm). */
-    const int64_t days = (stat->modified_seconds < 0 ? 0 : stat->modified_seconds) / 86400 + 719468;
-    const uint32_t era_day = (uint32_t)(days % 146097);
+    const uint32_t seconds = stat->modified_seconds < 0 ? 0U
+                           : stat->modified_seconds > (int64_t)UINT32_MAX ? UINT32_MAX
+                           : (uint32_t)stat->modified_seconds;
+    const uint32_t days = seconds / 86400U + 719468U;
+    const uint32_t era_day = days % 146097U;
     const uint32_t era_year = (era_day - era_day / 1460U + era_day / 36524U - era_day / 146096U) / 365U;
     const uint32_t year_day = era_day - (365U * era_year + era_year / 4U - era_year / 100U);
     const uint32_t shifted = (5U * year_day + 2U) / 153U;
     const uint32_t month = shifted < 10U ? shifted + 3U : shifted - 9U;
-    const uint64_t year = (uint64_t)(days / 146097) * 400U + era_year + (month <= 2U ? 1U : 0U);
+    const uint32_t year = days / 146097U * 400U + era_year + (month <= 2U ? 1U : 0U);
     ssh_put_u8(w, ' ');
     ssh_put_raw(w, months + (month - 1U) * 3U, 3);
     ssh_put_u8(w, ' ');

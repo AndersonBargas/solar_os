@@ -27,6 +27,22 @@ typedef struct {
     bool bad;
 } ssh_writer_t;
 
+/* The module runtime offers only memcpy, memmove, memset, memcmp and
+ * strlen, so the two other string helpers the server needs live here. */
+static inline const uint8_t *ssh_find_byte(const uint8_t *data, size_t size, uint8_t byte)
+{
+    for (size_t i = 0; i < size; i++) {
+        if (data[i] == byte) return data + i;
+    }
+    return NULL;
+}
+
+static inline bool ssh_text_equal(const char *a, const char *b)
+{
+    const size_t size = strlen(a);
+    return strlen(b) == size && memcmp(a, b, size) == 0;
+}
+
 static inline ssh_reader_t ssh_reader(const uint8_t *data, size_t size)
 {
     return (ssh_reader_t){data, data + size, false};
@@ -98,7 +114,7 @@ static inline bool ssh_view_is(ssh_view_t v, const char *text)
  * fit or contains a NUL byte. */
 static inline bool ssh_view_copy(ssh_view_t v, char *out, size_t capacity)
 {
-    if (v.size >= capacity || (v.size && memchr(v.data, 0, v.size))) return false;
+    if (v.size >= capacity || ssh_find_byte(v.data, v.size, 0)) return false;
     if (v.size) memcpy(out, v.data, v.size);
     out[v.size] = '\0';
     return true;

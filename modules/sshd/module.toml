@@ -1,0 +1,21 @@
+schema_version = 2
+type = "job"
+id = "sshd"
+name = "SSH server"
+version = "1.0.0"
+description = "Secure Shell daemon: remote shell sessions and SFTP file transfer."
+target = "esp32s3"
+native_abi = 1
+lifecycle_abi = 1
+minimum_host_api_size = 24
+required_capabilities = ["psram"]
+artifact = "sshd.job.elf"
+dependencies = [{ id = "sshd-core", version = "1.0.0" }]
+required_services = [
+    { name = "library", abi = 1, minimum_struct_size = 20 },
+]
+
+[build]
+entry = "main"
+sources = ["job/sshd_job.c"]
+include_dirs = ["library/platform"]

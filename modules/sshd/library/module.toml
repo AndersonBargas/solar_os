@@ -1,0 +1,51 @@
+schema_version = 2
+type = "library"
+id = "sshd-core"
+name = "SSH server core"
+version = "1.0.0"
+description = "SSH-2 server engine with shell sessions and SFTP, used by the sshd job."
+target = "esp32s3"
+native_abi = 1
+lifecycle_abi = 1
+minimum_host_api_size = 24
+required_capabilities = ["psram"]
+artifact = "sshd_core.library.elf"
+required_services = [
+    { name = "stream.tcp", abi = 1, minimum_struct_size = 24 },
+    { name = "io.ports", abi = 1, minimum_struct_size = 36 },
+    { name = "io.ports.provider", abi = 1, minimum_struct_size = 16 },
+    { name = "sessions", abi = 1, minimum_struct_size = 80 },
+    { name = "thread", abi = 1, minimum_struct_size = 64 },
+    { name = "queue", abi = 1, minimum_struct_size = 32 },
+    { name = "time", abi = 1, minimum_struct_size = 16 },
+    { name = "memory", abi = 1, minimum_struct_size = 16 },
+    { name = "fs", abi = 1, minimum_struct_size = 80 },
+    { name = "crypto", abi = 1, minimum_struct_size = 100 },
+    { name = "library", abi = 1, minimum_struct_size = 20 },
+    { name = "libc", abi = 1, minimum_struct_size = 12 },
+]
+
+[sdk.headers]
+"sshd_api.h" = "platform/sshd_api.h"
+
+[build]
+entry = "main"
+sources = [
+    "platform/sshd_main.c",
+    "platform/sshd_shell.c",
+    "platform/sshd_files.c",
+    "ssh/ssh_transport.c",
+    "ssh/ssh_kex.c",
+    "ssh/ssh_auth.c",
+    "ssh/ssh_channel.c",
+    "ssh/ssh_cipher.c",
+    "ssh/ssh_keys.c",
+    "sftp/sftp.c",
+    "crypto/sshc_sha2.c",
+    "crypto/sshc_chachapoly.c",
+    "crypto/sshc_aes.c",
+    "crypto/sshc_25519.c",
+    "crypto/sshc_p256.c",
+    "crypto/sshc_rsa.c",
+]
+include_dirs = ["platform", "ssh", "sftp", "crypto"]
