@@ -107,7 +107,7 @@ typedef struct {
     ssh_host_keys_t keys;
     ssh_server_t server;
     sftp_config_t sftp;
-    char home[SFTP_PATH_MAX], authorized_keys[SFTP_PATH_MAX];
+    char authorized_keys[SFTP_PATH_MAX];
     uint32_t logins, failures;
     char last_user[SSH_USER_MAX + 1U];
     /* Directory listing read-ahead, shared by all SFTP sessions. */

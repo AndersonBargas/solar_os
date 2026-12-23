@@ -117,8 +117,8 @@ shells and file transfer, and refuses single-command requests.
 ## File transfer
 
 `sftp`, `scp` and graphical SFTP clients work with the whole filesystem,
-including mounted volumes such as `/sdcard`. Paths are SolarOS paths, and
-relative paths start at the root of the default volume.
+including mounted volumes such as `/sdcard`. Paths are the ones the shell
+shows: `/` is the default volume, and relative paths start there.
 
 - Recent `scp` uses SFTP and works as is. The legacy protocol (`scp -O`) is
   not supported.

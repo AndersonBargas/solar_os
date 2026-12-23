@@ -350,7 +350,6 @@ static int start(uint32_t lease, const sshd_options_t *options)
 
     const sshd_services_t *s = &sshd->services;
     int result = s->fs->default_path(".ssh/authorized_keys", sshd->authorized_keys, sizeof(sshd->authorized_keys));
-    if (result == SOLAR_OS_NATIVE_OK) result = s->fs->default_path("", sshd->home, sizeof(sshd->home));
     if (result == SOLAR_OS_NATIVE_OK) result = keys_load(sshd);
     if (result == SOLAR_OS_NATIVE_OK) result = s->queue->open(1, 1, false, &sshd->wake);
     if (result == SOLAR_OS_NATIVE_OK) result = sshd_shells_start(sshd);
@@ -358,7 +357,7 @@ static int start(uint32_t lease, const sshd_options_t *options)
     sshd->sftp = (sftp_config_t){
         .fs = &sshd_files,
         .fs_user = sshd,
-        .home = sshd->home,
+        .home = "/",
         .max_read = SSHD_BUFFER_SIZE - SSH_PACKET_OVERHEAD - SFTP_DATA_OVERHEAD - 16U,
         .release = sftp_release,
         .owner = sshd,

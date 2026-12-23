@@ -19,6 +19,19 @@ static void fill(const solar_os_native_fs_metadata_v1_t *metadata, sftp_stat_t *
     out->directory = metadata->type == SOLAR_OS_NATIVE_FS_DIRECTORY;
 }
 
+/* Clients see the namespace the shell shows: `/` is the default volume and
+ * other volumes keep their mount paths, such as `/sdcard`. */
+static bool volume_path(sshd_t *sshd, const char *path, char out[SFTP_PATH_MAX])
+{
+    return sshd->services.fs->resolve("/", path, out, SFTP_PATH_MAX) == SOLAR_OS_NATIVE_OK;
+}
+
+/* Replaces a client path argument with the volume path, in place. */
+#define VOLUME_PATH(sshd, path) \
+    char path##_volume[SFTP_PATH_MAX]; \
+    if (!volume_path(sshd, path, path##_volume)) return SFTP_NO_SUCH_FILE; \
+    path = path##_volume
+
 /* ---- write-behind ----
  * Consecutive writes to one file collect in a buffer that is stored when it
  * fills, when anything else touches the filesystem, and when the file is
@@ -52,6 +65,7 @@ void sshd_files_release(sshd_t *sshd)
 static int files_settle(void *fs, const char *path)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     if (!ssh_text_equal(sshd->behind.path, path)) return SFTP_OK;
     (void)behind_store(sshd);
     const int result = sshd->behind.error;
@@ -62,6 +76,7 @@ static int files_settle(void *fs, const char *path)
 static int files_stat(void *fs, const char *path, sftp_stat_t *out)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     solar_os_native_fs_metadata_v1_t metadata;
     const int result = sshd->services.fs->stat(path, &metadata);
@@ -75,6 +90,7 @@ static int files_stat(void *fs, const char *path, sftp_stat_t *out)
 static int files_list(void *fs, const char *path, uint64_t *cursor, char *name, sftp_stat_t *out)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     uint64_t position = *cursor >> 8;
     uint32_t index = (uint32_t)(*cursor & 0xffU);
     (void)behind_store(sshd);
@@ -106,6 +122,7 @@ static int files_list(void *fs, const char *path, uint64_t *cursor, char *name, 
 static int files_read_at(void *fs, const char *path, uint64_t offset, uint8_t *out, size_t capacity, size_t *count)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     return result_of(sshd->services.fs->read_at(path, offset, out, capacity, count));
 }
@@ -113,6 +130,7 @@ static int files_read_at(void *fs, const char *path, uint64_t offset, uint8_t *o
 static int files_write_at(void *fs, const char *path, uint64_t offset, const uint8_t *data, size_t size)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     const bool same = ssh_text_equal(sshd->behind.path, path);
     if (!same || offset != sshd->behind.offset + sshd->behind.size) {
         (void)behind_store(sshd);
@@ -150,6 +168,7 @@ static int files_write_at(void *fs, const char *path, uint64_t offset, const uin
 static int files_create(void *fs, const char *path)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     sshd->list.count = 0;
     return result_of(sshd->services.fs->write(path, "", 0, false));
@@ -158,6 +177,7 @@ static int files_create(void *fs, const char *path)
 static int files_truncate(void *fs, const char *path, uint64_t size)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     return result_of(sshd->services.fs->truncate(path, size));
 }
@@ -165,6 +185,7 @@ static int files_truncate(void *fs, const char *path, uint64_t size)
 static int files_mkdir(void *fs, const char *path)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     sshd->list.count = 0;
     return result_of(sshd->services.fs->mkdir(path, false, false));
@@ -173,6 +194,7 @@ static int files_mkdir(void *fs, const char *path)
 static int files_remove(void *fs, const char *path, bool directory)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, path);
     (void)behind_store(sshd);
     sshd->list.count = 0;
     return result_of(sshd->services.fs->remove(path, directory));
@@ -181,6 +203,8 @@ static int files_remove(void *fs, const char *path, bool directory)
 static int files_rename(void *fs, const char *from, const char *to, bool replace)
 {
     sshd_t *sshd = fs;
+    VOLUME_PATH(sshd, from);
+    VOLUME_PATH(sshd, to);
     bool exists = false;
     (void)behind_store(sshd);
     sshd->list.count = 0;
