@@ -248,11 +248,20 @@ static bool receive(ssh_conn_t *conn, uint32_t now_ms)
 static void keepalive(ssh_conn_t *conn, uint32_t now_ms)
 {
     const uint32_t interval = conn->server->keepalive_ms;
-    if (!interval || now_ms - conn->last_rx_ms < interval * (conn->keepalives + 1U)) return;
-    if (conn->keepalives >= 3U) {
+    if (!interval) return;
+    const uint32_t silent = now_ms - conn->last_rx_ms;
+    /* Drop a peer that has gone quiet for the whole probe budget. This runs
+     * during a key exchange too: a probe cannot, but the silence must still be
+     * bounded, or a peer that stalls mid-rekey holds the one client slot for
+     * good. */
+    if (silent >= interval * 4U) {
         ssh_fail(conn, SSH_DISCONNECT_BY_APPLICATION, "keepalive timeout");
         return;
     }
+    /* High-level traffic is forbidden between KEXINIT and NEWKEYS (RFC 4253
+     * section 7.1), so hold the probe until the exchange finishes. */
+    if (conn->kex != SSH_KEX_IDLE) return;
+    if (silent < interval * (conn->keepalives + 1U)) return;
     if (ssh_tx_room(conn) < 64U) return;
     ssh_writer_t w;
     ssh_tx_begin(conn, &w, SSH_MSG_GLOBAL_REQUEST);
@@ -303,8 +312,9 @@ unsigned ssh_conn_step(ssh_conn_t *conn, uint32_t now_ms)
         }
         if (conn->auth_failure_pending) (void)ssh_auth_step(conn, now_ms);
         if (receive(conn, now_ms)) active = true;
-        if (conn->phase == SSH_PHASE_RUN && conn->authenticated && conn->kex == SSH_KEX_IDLE) {
-            if (ssh_channel_pump(conn)) active = true;
+        if (conn->phase == SSH_PHASE_RUN && conn->authenticated) {
+            /* Channel data is also forbidden mid-rekey, but liveness is not. */
+            if (conn->kex == SSH_KEX_IDLE && ssh_channel_pump(conn)) active = true;
             keepalive(conn, now_ms);
         }
         if (tx_flush(conn)) active = true;
