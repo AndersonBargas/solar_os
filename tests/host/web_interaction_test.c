@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 #include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include "solar_os_text_search.h"
 #include "solar_os_tui_widgets.h"
 #include "solar_os_utf8.h"
+#include "solar_os_web_filter.h"
 
 typedef void *TaskHandle_t;
 typedef void *QueueHandle_t;
@@ -52,8 +54,9 @@ static solar_os_gfx_icon_t drawn_icons[3];
 static size_t icon_count;
 static solar_os_gfx_font_t current_font;
 
-#if !defined(__APPLE__)
-static size_t strlcpy(char *out, const char *in, size_t capacity)
+/* Host C libraries differ in whether they have this one. */
+#define strlcpy test_strlcpy
+static size_t test_strlcpy(char *out, const char *in, size_t capacity)
 {
     const size_t len = strlen(in);
     if (capacity > 0) {
@@ -63,7 +66,6 @@ static size_t strlcpy(char *out, const char *in, size_t capacity)
     }
     return len;
 }
-#endif
 
 esp_err_t solar_os_storage_resolve_path(const char *arg, char *path, size_t path_len)
 {
@@ -106,6 +108,15 @@ void solar_os_gfx_text(solar_os_gfx_t *gfx, int x, int y, const char *text)
 }
 void solar_os_context_finish(solar_os_context_t *ctx, int code, const char *message)
 { (void)code; (void)message; ctx->exit_requested = true; }
+
+static char page[256];
+static void web_append_html(const uint8_t *data, size_t len)
+{
+    assert(web.html_len + len < sizeof(page));
+    memcpy(page + web.html_len, data, len);
+    web.html_len += len;
+}
+static void web_finish_html(void) { page[web.html_len] = '\0'; }
 
 static void web_render(solar_os_context_t *ctx) { (void)ctx; }
 static void web_resume(solar_os_context_t *ctx) { (void)ctx; }
@@ -289,6 +300,11 @@ static void test_local_files(void)
     assert(read == sizeof(data) && !truncated && memcmp(data, html, read) == 0);
     assert(web_read_file(url, data, 3, &read, &truncated) == ESP_OK);
     assert(read == 3 && truncated);
+    /* Opened as a page, the file goes through the same path as a download. */
+    web.html_len = 0;
+    web.html_truncated = false;
+    assert(web_read_file(url, NULL, 0, &read, &truncated) == ESP_OK);
+    assert(read == sizeof(data) && !truncated && memcmp(page, html, read) == 0);
     assert(web_read_file("file:///bad%00.html", data, sizeof(data), &read, &truncated) == ESP_ERR_INVALID_ARG);
     assert(web_read_file("file:///bad%2.html", data, sizeof(data), &read, &truncated) == ESP_ERR_INVALID_ARG);
     assert(unlink(path) == 0);
@@ -337,6 +353,30 @@ static void test_address(void)
     assert(strstr(web.status, "too long") != NULL);
     key(SOLAR_OS_KEY_APP_EXIT);
     assert(context.exit_requested);
+}
+
+static void test_redirected_address(void)
+{
+    reset();
+    key(0x0c);
+    type("http://example.org");
+    key('\r');
+    strlcpy(web.final_url, "https://www.example.org/", sizeof(web.final_url));
+    done();
+    assert(strcmp(web.url, "https://www.example.org/") == 0);
+    assert(strcmp(web.address, web.url) == 0);
+    assert(web.address_input.cursor == strlen(web.address));
+
+    /* An address being typed is left alone. */
+    key(0x0c);
+    type("http://other.example/");
+    key('\r');
+    strlcpy(web.final_url, "https://other.example/", sizeof(web.final_url));
+    key(0x0c);
+    type("next");
+    done();
+    assert(strcmp(web.url, "https://other.example/") == 0);
+    assert(strcmp(web.address, "next") == 0);
 }
 
 static void text(const char *value)
@@ -545,6 +585,7 @@ int main(void)
 {
     test_local_files();
     test_address();
+    test_redirected_address();
     test_utf8_editing();
     test_toolbar_and_links();
     test_stop_and_history();

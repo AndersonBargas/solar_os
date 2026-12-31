@@ -2499,6 +2499,13 @@ direct PNG, JPEG, GIF, and WebP images retain color on indexed-color displays;
 one-bit displays use grayscale decoding and dithering. Direct MJPEG URLs are
 shown as live video.
 
+Scripts, style sheets, inline drawings, and comments are removed while a page
+downloads, so large portals show their text and links. Up to 96 KiB of the
+remaining page, 512 links, and 3072 rendered lines are kept; the status line
+says `truncated` when a page has more. Pages that build their text with
+JavaScript stay empty. After a redirect, the address bar shows the address
+that answered.
+
 On short displays, Web keeps navigation and the address on one line to
 leave room for the page. Press `Ctrl+L` to edit the URL and Enter to open it.
 

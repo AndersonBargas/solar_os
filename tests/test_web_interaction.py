@@ -52,6 +52,7 @@ class WebInteractionTest(unittest.TestCase):
                 "-I", str(directory), "-I", str(ROOT / "tests/host"),
                 "-I", str(ROOT / "src"), "-I", str(ROOT / "src/services"),
                 "-I", str(ROOT / "include"), "-I", str(ROOT / "src/shell"),
+                "-I", str(ROOT / "src/apps"),
                 str(ROOT / "tests/host/web_interaction_test.c"),
                 str(ROOT / "src/services/solar_os_text_search.c"),
                 str(ROOT / "src/services/solar_os_tui_widgets.c"),

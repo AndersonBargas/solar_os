@@ -3768,7 +3768,7 @@ capabilities = ["wifi"]
 [packages.app_web]
 label = "app.web"
 depends = ["service_document", "service_http_client", "service_text_search"]
-sources = ["apps/solar_os_web.c"]
+sources = ["apps/solar_os_web.c", "apps/solar_os_web_filter.c"]
 capabilities = ["psram", "wifi", "gfx"]
 
 [packages.app_chat]

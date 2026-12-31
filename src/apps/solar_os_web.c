@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #include "esp_err.h"
+#include "esp_http_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -34,16 +35,20 @@
 #include "solar_os_text_search.h"
 #include "solar_os_tui_widgets.h"
 #include "solar_os_utf8.h"
+#include "solar_os_web_filter.h"
 #include "solar_os_webp_decoder.h"
 #include "solar_os_network.h"
 
 #define WEB_URL_MAX 256
 #define WEB_STATUS_MAX 96
 #define WEB_HTML_MAX (96U * 1024U)
+/* Lines and links start small and grow with the page, up to the maximum. */
 #define WEB_LINE_COUNT 768
+#define WEB_LINE_COUNT_MAX 3072
 #define WEB_LINE_MAX 96
 #define WEB_LINK_COUNT 64
-#define WEB_LINK_TITLE_MAX 64
+#define WEB_LINK_COUNT_MAX 512
+#define WEB_IMAGE_ALT_MAX 64
 #define WEB_CONTROL_COUNT 32
 #define WEB_CONTROL_NAME_MAX 48
 #define WEB_CONTROL_VALUE_MAX 96
@@ -52,9 +57,10 @@
 #define WEB_IMAGE_MAX_BYTES (512U * 1024U)
 #define WEB_IMAGE_MAX_PIXELS (480U * 320U)
 #define WEB_IMAGE_MAX_HEIGHT 112
-#define WEB_ITEM_COUNT (WEB_LINK_COUNT + WEB_CONTROL_COUNT)
+#define WEB_ITEM_COUNT (WEB_LINK_COUNT_MAX + WEB_CONTROL_COUNT)
 #define WEB_HISTORY_COUNT 8
-#define WEB_TAG_MAX 256
+#define WEB_TAG_MAX 768
+#define WEB_SNIFF_LEN 16U
 #define WEB_TASK_STACK 24576
 #define WEB_FILE_TASK_STACK 8192
 #define WEB_TASK_PRIORITY (tskIDLE_PRIORITY + 2)
@@ -95,7 +101,6 @@ typedef struct {
 
 typedef struct {
     char href[WEB_URL_MAX];
-    char title[WEB_LINK_TITLE_MAX];
 } web_link_t;
 
 typedef enum {
@@ -129,7 +134,7 @@ typedef enum {
 
 typedef struct {
     char src[WEB_URL_MAX];
-    char alt[WEB_LINK_TITLE_MAX];
+    char alt[WEB_IMAGE_ALT_MAX];
     uint8_t *pixels;
     uint32_t width;
     uint32_t height;
@@ -213,10 +218,14 @@ typedef struct {
     solar_os_http_request_t *request;
     uint8_t *html;
     size_t html_len;
+    web_filter_t filter;
+    bool filtering;
     web_line_t *lines;
     size_t line_count;
+    size_t line_capacity;
     web_link_t *links;
     size_t link_count;
+    size_t link_capacity;
     web_control_t *controls;
     size_t control_count;
     web_form_t *forms;
@@ -256,6 +265,8 @@ typedef struct {
     char address[WEB_URL_MAX];
     char url[WEB_URL_MAX];
     char base_url[WEB_URL_MAX];
+    /* Address after redirects; the worker sets it before WEB_EVENT_DONE. */
+    char final_url[WEB_URL_MAX];
     char status[WEB_STATUS_MAX];
     solar_os_text_search_state_t search;
 } web_state_t;
@@ -268,6 +279,8 @@ static SemaphoreHandle_t web_request_lock;
 
 static bool web_resolve_url(const char *base, const char *href, char *out, size_t out_len);
 static const char *web_current_base_url(void);
+static bool web_detect_image_format(const uint8_t *data, size_t len,
+                                    web_image_decoder_t *decoder, const char **format);
 static esp_err_t web_mjpeg_decode_frame(const uint8_t *jpeg,
                                         size_t jpeg_len,
                                         void *user);
@@ -565,11 +578,56 @@ static void web_send_message(web_event_type_t type, const char *message)
     (void)web_send_event(&event);
 }
 
+static bool web_resize_array(void **array, size_t *capacity, size_t count,
+                             size_t item_size, const char *tag)
+{
+    void *resized = solar_os_memory_realloc(*array, count * item_size,
+                                            SOLAR_OS_MEMORY_EXTERNAL_REQUIRED, tag);
+    if (resized == NULL) {
+        return false;
+    }
+    *array = resized;
+    *capacity = count;
+    return true;
+}
+
+/* Makes sure one more entry fits; the page is cut at the maximum. */
+static bool web_ensure_line(void)
+{
+    if (web.lines == NULL) {
+        return false;
+    }
+    if (web.line_count < web.line_capacity ||
+        (web.line_capacity < WEB_LINE_COUNT_MAX &&
+         web_resize_array((void **)&web.lines, &web.line_capacity, web.line_capacity * 2U,
+                          sizeof(web.lines[0]), "web.lines"))) {
+        return true;
+    }
+    web.html_truncated = true;
+    return false;
+}
+
+static bool web_ensure_link(void)
+{
+    if (web.links == NULL) {
+        return false;
+    }
+    if (web.link_count < web.link_capacity ||
+        (web.link_capacity < WEB_LINK_COUNT_MAX &&
+         web_resize_array((void **)&web.links, &web.link_capacity, web.link_capacity * 2U,
+                          sizeof(web.links[0]), "web.links"))) {
+        return true;
+    }
+    web.html_truncated = true;
+    return false;
+}
+
 static void web_reset_document(void)
 {
     web_discard_pending_mjpeg_frame();
     web.html_len = 0;
     web.html_truncated = false;
+    web.filtering = false;
     web.line_count = 0;
     web.link_count = 0;
     web.control_count = 0;
@@ -590,17 +648,21 @@ static void web_reset_document(void)
     web.preserved_control_count = 0;
     web.preserved_image_count = 0;
     web.base_url[0] = '\0';
+    web.final_url[0] = '\0';
     web.search.input_active = false;
     web.search.match_valid = false;
 
     if (web.html != NULL) {
         web.html[0] = '\0';
     }
-    if (web.lines != NULL) {
-        memset(web.lines, 0, sizeof(web.lines[0]) * WEB_LINE_COUNT);
+    /* Entries are initialized when they are added. Give back what a large page used. */
+    if (web.lines != NULL && web.line_capacity > WEB_LINE_COUNT) {
+        (void)web_resize_array((void **)&web.lines, &web.line_capacity, WEB_LINE_COUNT,
+                               sizeof(web.lines[0]), "web.lines");
     }
-    if (web.links != NULL) {
-        memset(web.links, 0, sizeof(web.links[0]) * WEB_LINK_COUNT);
+    if (web.links != NULL && web.link_capacity > WEB_LINK_COUNT) {
+        (void)web_resize_array((void **)&web.links, &web.link_capacity, WEB_LINK_COUNT,
+                               sizeof(web.links[0]), "web.links");
     }
     if (web.controls != NULL) {
         memset(web.controls, 0, sizeof(web.controls[0]) * WEB_CONTROL_COUNT);
@@ -624,6 +686,8 @@ static bool web_allocate_buffers(void)
     web.html = web_malloc(WEB_HTML_MAX + 1U, "web.html");
     web.lines = web_calloc(WEB_LINE_COUNT, sizeof(web.lines[0]), "web.lines");
     web.links = web_calloc(WEB_LINK_COUNT, sizeof(web.links[0]), "web.links");
+    web.line_capacity = web.lines != NULL ? WEB_LINE_COUNT : 0U;
+    web.link_capacity = web.links != NULL ? WEB_LINK_COUNT : 0U;
     web.controls = web_calloc(WEB_CONTROL_COUNT, sizeof(web.controls[0]), "web.controls");
     web.forms = web_calloc(WEB_FORM_COUNT, sizeof(web.forms[0]), "web.forms");
     web.images = web_calloc(WEB_IMAGE_COUNT, sizeof(web.images[0]), "web.images");
@@ -691,24 +755,79 @@ static void web_free_buffers(void)
     }
 }
 
-static bool web_append_html(const uint8_t *data, size_t len)
+static void web_store_raw_html(const uint8_t *data, size_t len)
 {
-    if (data == NULL || len == 0 || web.html == NULL) {
-        return true;
-    }
-
-    web.bytes_read += (uint32_t)len;
     const size_t remaining = WEB_HTML_MAX - web.html_len;
     const size_t copy_len = len < remaining ? len : remaining;
-    if (copy_len > 0) {
-        memcpy(web.html + web.html_len, data, copy_len);
-        web.html_len += copy_len;
-        web.html[web.html_len] = '\0';
-    }
+    memcpy(web.html + web.html_len, data, copy_len);
+    web.html_len += copy_len;
+    web.html[web.html_len] = '\0';
     if (copy_len < len) {
         web.html_truncated = true;
     }
-    return true;
+}
+
+static void web_filter_html(const uint8_t *data, size_t len)
+{
+    web_filter_feed(&web.filter, data, len);
+    web.html_len = web.filter.len;
+    web.html_truncated = web.filter.truncated;
+}
+
+/* Hands the bytes held for format detection to the filter. */
+static void web_start_filter(void)
+{
+    uint8_t start[WEB_SNIFF_LEN];
+    const size_t len = web.html_len;
+    memcpy(start, web.html, len);
+    web_filter_init(&web.filter, web.html, WEB_HTML_MAX, WEB_IMAGE_COUNT);
+    web.filtering = true;
+    web_filter_html(start, len);
+}
+
+/* Images are stored as they arrive; anything else is reduced to the part of
+ * the page the app can show. The first bytes tell them apart. */
+static void web_append_html(const uint8_t *data, size_t len)
+{
+    if (data == NULL || len == 0 || web.html == NULL) {
+        return;
+    }
+
+    web.bytes_read += (uint32_t)len;
+    if (!web.filtering && web.html_len < WEB_SNIFF_LEN) {
+        const size_t missing = WEB_SNIFF_LEN - web.html_len;
+        const size_t held = len < missing ? len : missing;
+        web_store_raw_html(data, held);
+        data += held;
+        len -= held;
+        if (web.html_len == WEB_SNIFF_LEN &&
+            !web_detect_image_format(web.html, web.html_len, NULL, NULL)) {
+            web_start_filter();
+        }
+    }
+    if (len == 0) {
+        return;
+    }
+    if (web.filtering) {
+        web_filter_html(data, len);
+    } else {
+        web_store_raw_html(data, len);
+    }
+}
+
+static void web_finish_html(void)
+{
+    if (web.html == NULL) {
+        return;
+    }
+    if (!web.filtering && web.html_len < WEB_SNIFF_LEN &&
+        !web_detect_image_format(web.html, web.html_len, NULL, NULL)) {
+        web_start_filter();
+    }
+    if (web.filtering) {
+        web_filter_finish(&web.filter);
+        web_filter_html(NULL, 0);
+    }
 }
 
 static bool web_http_event_is_redirect_body(const solar_os_http_event_t *event)
@@ -754,6 +873,16 @@ static esp_err_t web_prepare_mjpeg_worker(web_http_worker_t *worker)
     return ESP_OK;
 }
 
+/* Follows the page to its new address, where its relative links belong. */
+static void web_note_redirect(const char *location)
+{
+    char resolved[WEB_URL_MAX];
+    if (web_resolve_url(web.base_url, location, resolved, sizeof(resolved))) {
+        strlcpy(web.base_url, resolved, sizeof(web.base_url));
+        strlcpy(web.final_url, resolved, sizeof(web.final_url));
+    }
+}
+
 static esp_err_t web_http_event(const solar_os_http_event_t *event, void *user_data)
 {
     if (event == NULL) {
@@ -761,6 +890,13 @@ static esp_err_t web_http_event(const solar_os_http_event_t *event, void *user_d
     }
     if (web.stop_requested) {
         return ESP_FAIL;
+    }
+
+    if (event->type == SOLAR_OS_HTTP_EVENT_HEADER &&
+        event->header_name != NULL && event->header_value != NULL &&
+        strcasecmp(event->header_name, "Location") == 0) {
+        web_note_redirect(event->header_value);
+        return ESP_OK;
     }
 
     web_http_worker_t *worker = user_data;
@@ -819,7 +955,7 @@ static web_line_t *web_current_line(web_line_style_t style)
 
 static void web_newline(web_line_style_t style)
 {
-    if (web.lines == NULL || web.line_count >= WEB_LINE_COUNT) {
+    if (!web_ensure_line()) {
         return;
     }
     if (web.line_count == 0) {
@@ -838,7 +974,7 @@ static void web_newline(web_line_style_t style)
 
 static void web_append_char(char ch, int current_link, web_line_style_t style)
 {
-    if (ch == '\0' || web.lines == NULL || web.line_count >= WEB_LINE_COUNT) {
+    if (ch == '\0' || !web_ensure_line()) {
         return;
     }
     if (ch == '\n' || ch == '\r') {
@@ -1138,18 +1274,38 @@ static void web_lower_ascii(char *text)
 
 static int web_add_link(const char *href)
 {
-    if (href == NULL || href[0] == '\0' || web.links == NULL ||
-        web.link_count >= WEB_LINK_COUNT) {
-        return -1;
-    }
-    if (href[0] == '#') {
+    if (href == NULL || href[0] == '\0' || href[0] == '#' || !web_ensure_link()) {
         return -1;
     }
 
     const int index = (int)web.link_count++;
     strlcpy(web.links[index].href, href, sizeof(web.links[index].href));
-    snprintf(web.links[index].title, sizeof(web.links[index].title), "%d", index + 1);
     return index;
+}
+
+/* A link's number waits for its first text, so a picture or a block inside the
+ * link does not leave the number alone on a line. */
+static void web_append_link_number(int *pending_link, web_line_style_t style)
+{
+    if (*pending_link >= 0) {
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "[%d] ", *pending_link + 1);
+        web_append_text(prefix, *pending_link, style);
+        *pending_link = -1;
+    }
+}
+
+/* Labels a link that ended without text with the description of its picture. */
+static void web_finish_link(int *pending_link, int image_index)
+{
+    const int link = *pending_link;
+    if (link < 0) {
+        return;
+    }
+    web_append_link_number(pending_link, WEB_LINE_LINK);
+    if (image_index >= 0) {
+        web_append_text(web.images[image_index].alt, link, WEB_LINE_LINK);
+    }
 }
 
 static int web_add_form(const char *action, const char *method)
@@ -1223,7 +1379,7 @@ static int web_add_control(web_control_type_t type,
 
 static void web_add_control_line(int control_index)
 {
-    if (control_index < 0 || web.lines == NULL || web.line_count >= WEB_LINE_COUNT) {
+    if (control_index < 0 || !web_ensure_line()) {
         return;
     }
 
@@ -1267,7 +1423,7 @@ static int web_add_image(const char *src, const char *alt)
 
 static void web_add_image_line(int image_index, int current_link)
 {
-    if (image_index < 0 || web.lines == NULL || web.line_count >= WEB_LINE_COUNT) {
+    if (image_index < 0 || !web_ensure_line()) {
         return;
     }
 
@@ -1395,6 +1551,8 @@ static void web_parse_html(void)
     web.item_count = 0;
     web.direct_image_document = false;
     int current_link = -1;
+    int pending_link = -1;  /* link whose number was not written yet */
+    int link_image = -1;
     int current_form = -1;
     web_line_style_t current_style = WEB_LINE_NORMAL;
 
@@ -1448,6 +1606,10 @@ static void web_parse_html(void)
 
             if (closing) {
                 if (strcmp(name, "a") == 0) {
+                    if (pending_link >= 0) {
+                        web_finish_link(&pending_link, link_image);
+                        last_was_space = false;
+                    }
                     current_link = -1;
                     current_style = WEB_LINE_NORMAL;
                 } else if (strcmp(name, "form") == 0) {
@@ -1491,7 +1653,9 @@ static void web_parse_html(void)
                 char name_attr[WEB_CONTROL_NAME_MAX] = "";
                 char value[WEB_CONTROL_VALUE_MAX] = "";
                 char label[WEB_CONTROL_VALUE_MAX] = "";
-                (void)web_tag_attr(tag, "type", type, sizeof(type));
+                if (!web_tag_attr(tag, "type", type, sizeof(type))) {
+                    strlcpy(type, "text", sizeof(type));
+                }
                 (void)web_tag_attr(tag, "name", name_attr, sizeof(name_attr));
                 (void)web_tag_attr(tag, "value", value, sizeof(value));
                 (void)web_tag_attr(tag, "placeholder", label, sizeof(label));
@@ -1557,18 +1721,18 @@ static void web_parse_html(void)
             } else if (strcmp(name, "a") == 0) {
                 char href[WEB_URL_MAX];
                 if (web_tag_attr(tag, "href", href, sizeof(href))) {
+                    web_finish_link(&pending_link, link_image);
                     current_link = web_add_link(href);
+                    pending_link = current_link;
+                    link_image = -1;
                     if (current_link >= 0) {
-                        char prefix[16];
-                        snprintf(prefix, sizeof(prefix), "[%d] ", current_link + 1);
-                        web_append_text(prefix, current_link, WEB_LINE_LINK);
                         current_style = WEB_LINE_LINK;
                         last_was_space = false;
                     }
                 }
             } else if (strcmp(name, "img") == 0) {
                 char src[WEB_URL_MAX];
-                char alt[WEB_LINK_TITLE_MAX];
+                char alt[WEB_IMAGE_ALT_MAX];
                 src[0] = '\0';
                 alt[0] = '\0';
                 (void)web_tag_image_src(tag, src, sizeof(src));
@@ -1576,13 +1740,18 @@ static void web_parse_html(void)
                 const int image = web_add_image(src, alt);
                 if (image >= 0) {
                     web_add_image_line(image, current_link);
+                    if (link_image < 0) {
+                        link_image = image;
+                    }
                     last_was_space = true;
                 } else if (alt[0] != '\0') {
+                    web_append_link_number(&pending_link, WEB_LINE_LINK);
                     web_append_text("[image: ", current_link, WEB_LINE_NORMAL);
                     web_append_text(alt, current_link, WEB_LINE_NORMAL);
                     web_append_text("]", current_link, WEB_LINE_NORMAL);
                     last_was_space = false;
                 } else {
+                    web_append_link_number(&pending_link, WEB_LINE_LINK);
                     web_append_text("[image]", current_link, WEB_LINE_NORMAL);
                     last_was_space = false;
                 }
@@ -1592,6 +1761,7 @@ static void web_parse_html(void)
         }
 
         if (ch == '&') {
+            web_append_link_number(&pending_link, current_style);
             web_append_entity(html, len, &i, current_link, current_style);
             last_was_space = false;
             continue;
@@ -1604,11 +1774,13 @@ static void web_parse_html(void)
             continue;
         }
         if ((unsigned char)ch >= 0x20U) {
+            web_append_link_number(&pending_link, current_style);
             web_append_char(ch, current_link, current_style);
             last_was_space = false;
         }
     }
 
+    web_finish_link(&pending_link, link_image);
     if (web.line_count == 0) {
         web_append_text("(empty page)", -1, WEB_LINE_STATUS);
     }
@@ -1838,6 +2010,7 @@ static esp_err_t web_resolve_file_path(const char *url, char *path, size_t path_
     return solar_os_storage_resolve_path(decoded, path, path_len);
 }
 
+/* Without a data buffer the file becomes the page, through web_append_html. */
 static esp_err_t web_read_file(const char *url, uint8_t *data, size_t capacity,
                                size_t *len, bool *truncated)
 {
@@ -1858,6 +2031,17 @@ static esp_err_t web_read_file(const char *url, uint8_t *data, size_t capacity,
         return ESP_FAIL;
     }
 
+    if (data == NULL) {
+        uint8_t chunk[1024];
+        size_t read;
+        while (!web.stop_requested && (read = fread(chunk, 1, sizeof(chunk), file)) > 0U) {
+            web_append_html(chunk, read);
+        }
+        web_finish_html();
+        capacity = 0U;
+        *len = web.html_len;
+        *truncated = web.html_truncated;
+    }
     while (*len < capacity && !web.stop_requested) {
         const size_t remaining = capacity - *len;
         const size_t chunk = remaining < 4096U ? remaining : 4096U;
@@ -1867,7 +2051,7 @@ static esp_err_t web_read_file(const char *url, uint8_t *data, size_t capacity,
             break;
         }
     }
-    if (*len == capacity && !web.stop_requested) {
+    if (data != NULL && *len == capacity && !web.stop_requested) {
         *truncated = fgetc(file) != EOF;
     }
     const bool failed = ferror(file) || web.stop_requested;
@@ -2560,6 +2744,55 @@ static esp_err_t web_load_direct_image_document(uint32_t *out_bytes,
     return err;
 }
 
+/* Says what went wrong in words the reader can act on. A redirect status here
+ * means the page moved and the new address is the one that failed. */
+static void web_describe_http_error(esp_err_t err, int status_code, char *out, size_t out_len)
+{
+    const char *reason;
+    switch (err) {
+    case ESP_ERR_HTTP_CONNECT:
+        reason = "could not connect";
+        break;
+    case ESP_ERR_TIMEOUT:
+        reason = "server did not answer in time";
+        break;
+    case ESP_ERR_HTTP_MAX_REDIRECT:
+        reason = "too many redirects";
+        break;
+    case ESP_ERR_INVALID_RESPONSE:
+        reason = "redirect address not allowed";
+        break;
+    case ESP_ERR_INVALID_SIZE:
+        reason = "redirect address too long";
+        break;
+    case ESP_ERR_NO_MEM:
+        reason = "not enough memory";
+        break;
+    case ESP_FAIL:
+        reason = status_code >= 200 && status_code < 300 ?
+            "connection lost while loading" : "server closed connection";
+        break;
+    default:
+        reason = esp_err_to_name(err);
+        break;
+    }
+    const bool redirected = status_code >= 300 && status_code < 400 &&
+        err != ESP_ERR_HTTP_MAX_REDIRECT && err != ESP_ERR_INVALID_RESPONSE &&
+        err != ESP_ERR_INVALID_SIZE;
+    snprintf(out, out_len, "%s%s", redirected ? "after redirect, " : "", reason);
+}
+
+static void web_describe_image_error(esp_err_t err, int status_code, char *out, size_t out_len)
+{
+    if (status_code >= 400) {
+        snprintf(out, out_len, "HTTP %d", status_code);
+    } else if (status_code >= 200 && status_code < 300 && err != ESP_ERR_NO_MEM) {
+        strlcpy(out, "could not show this image", out_len);
+    } else {
+        web_describe_http_error(err, status_code, out, out_len);
+    }
+}
+
 static void web_task(void *arg)
 {
     (void)arg;
@@ -2595,7 +2828,7 @@ static void web_task(void *arg)
                 .bytes_read = bytes_read,
                 .truncated = truncated,
             };
-            snprintf(event.message, sizeof(event.message), "%s", esp_err_to_name(image_err));
+            web_describe_image_error(image_err, status_code, event.message, sizeof(event.message));
             (void)web_send_event(&event);
         }
         goto done;
@@ -2603,9 +2836,9 @@ static void web_task(void *arg)
 
     esp_err_t err;
     if (local_file) {
-        err = web_fetch_file(web.url, web.html, WEB_HTML_MAX, &web.html_len, &web.html_truncated);
-        web.html[web.html_len] = '\0';
-        web.bytes_read = (uint32_t)web.html_len;
+        size_t len = 0;
+        bool truncated = false;
+        err = web_fetch_file(web.url, NULL, 0, &len, &truncated);
     } else {
         if (web_url_looks_like_mjpeg(web.url)) {
             const esp_err_t mjpeg_error = web_prepare_mjpeg_worker(&worker);
@@ -2645,6 +2878,7 @@ static void web_task(void *arg)
         err = solar_os_http_request_perform(request, &response);
         web.status_code = response.status_code;
         web_release_request(request);
+        web_finish_html();
     }
 
     if (web.stop_requested) {
@@ -2674,9 +2908,13 @@ static void web_task(void *arg)
             .bytes_read = web.bytes_read,
             .truncated = web.html_truncated,
         };
-        const char *message = local_file && err == ESP_ERR_NOT_FOUND ?
-            "file not found" : esp_err_to_name(err);
-        strlcpy(event.message, message, sizeof(event.message));
+        if (local_file) {
+            strlcpy(event.message,
+                    err == ESP_ERR_NOT_FOUND ? "file not found" : "could not read the file",
+                    sizeof(event.message));
+        } else {
+            web_describe_http_error(err, web.status_code, event.message, sizeof(event.message));
+        }
         (void)web_send_event(&event);
     } else {
         web_send_message(WEB_EVENT_STATUS, "rendering");
@@ -2690,7 +2928,7 @@ static void web_task(void *arg)
                     .bytes_read = web.bytes_read,
                     .truncated = web.html_truncated,
                 };
-                snprintf(event.message, sizeof(event.message), "%s", esp_err_to_name(image_err));
+                web_describe_image_error(image_err, web.status_code, event.message, sizeof(event.message));
                 (void)web_send_event(&event);
                 goto done;
             }
@@ -3769,6 +4007,13 @@ static void web_drain_events(solar_os_context_t *ctx)
             web.loaded = true;
             web.status_code = event.status_code;
             web.bytes_read = event.bytes_read;
+            if (web.final_url[0] != '\0' && strcmp(web.url, web.final_url) != 0) {
+                strlcpy(web.url, web.final_url, sizeof(web.url));
+                if (!web.address_editing) {
+                    strlcpy(web.address, web.url, sizeof(web.address));
+                    web.address_input.cursor = strlen(web.address);
+                }
+            }
             if (web.restore_pending) {
                 web.scroll = web.restore_scroll;
                 web.selected_item = web.restore_selected_item >= 0 &&
