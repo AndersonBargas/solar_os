@@ -23,11 +23,12 @@ drivers = [
   "rtc_pcf8563",
   "sensors_sht40",
   "gpio_esp_idf",
+  "adc_esp_idf",
   "pwm_esp_idf",
 ]
 capabilities = [
   "psram", "simd", "display", "gfx", "streaming_display", "uart", "sd", "i2c", "spi",
-  "rtc", "battery", "wifi", "ble", "gpio", "key", "buttons", "pointer",
+  "rtc", "battery", "wifi", "ble", "gpio", "adc", "key", "buttons", "pointer",
   "temperature", "humidity", "audio", "audio_input", "pwm", "expansion_i2s",
   "expansion_spi", "expansion_uart", "expansion_i2c", "expansion_gpio", "expansion_pwm",
 ]
@@ -166,7 +167,7 @@ bindings = { i2c = "i2c0", addr = 0x55 }
 [[devices]]
 driver = "bq25616"
 name = "charger0"
-bindings = { pin = 39, active = 0, power = 9 }
+bindings = { pin = 39, active = 0, power = 9, divider = 2000 }
 
 [[devices]]
 driver = "lsm6ds3tr-c"
@@ -301,7 +302,7 @@ role = "IMU interrupt"
 [[pins]]
 gpio = 9
 policy = "fixed"
-role = "external power present (PWR_IN_VOLT)"
+role = "external power voltage (PWR_IN_VOLT)"
 
 [[pins]]
 gpio = 40

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "adc_port.h"
 #include "driver/gpio.h"
 #include "solar_os_battery.h"
 #include "solar_os_bq25616.h"
@@ -27,12 +28,13 @@ static const solar_os_expansion_binding_t battery_bindings[] = {
 };
 static const solar_os_expansion_binding_t charger_bindings[] = {
     {.kind = SOLAR_OS_EXPANSION_BINDING_GPIO, .role = "pin", .value = 39},
-    {.kind = SOLAR_OS_EXPANSION_BINDING_GPIO, .role = "power_detect", .value = 9},
+    {.kind = SOLAR_OS_EXPANSION_BINDING_ADC, .role = "power_detect", .value = 9},
     {.kind = SOLAR_OS_EXPANSION_BINDING_PARAMETER, .role = "active", .value = 0},
+    {.kind = SOLAR_OS_EXPANSION_BINDING_PARAMETER, .role = "divider", .value = 2000},
 };
 
 static int levels[64];
-static int power_level;
+static int power_mv;
 static unsigned battery_registrations;
 
 size_t strlcpy(char *dst, const char *src, size_t size)
@@ -79,15 +81,23 @@ esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode)
     return ESP_OK;
 }
 
-esp_err_t gpio_config(const gpio_config_t *config)
+esp_err_t adc_port_configure_pin(gpio_num_t pin, adc_atten_t atten,
+                                 adc_bitwidth_t bits)
 {
-    assert(config != NULL && config->mode == GPIO_MODE_INPUT);
+    assert(pin == 9 && atten == ADC_ATTEN_DB_12 && bits == ADC_BITWIDTH_12);
+    return ESP_OK;
+}
+
+esp_err_t adc_port_read(gpio_num_t pin, adc_port_sample_t *sample)
+{
+    assert(pin == 9);
+    *sample = (adc_port_sample_t){.voltage_mv = (uint16_t)power_mv,
+                                  .calibrated = true};
     return ESP_OK;
 }
 
 int gpio_get_level(gpio_num_t pin)
 {
-    if (pin == 9) return power_level;
     assert(pin == 39);
     return levels[39];
 }
@@ -208,11 +218,11 @@ int main(void)
                                                 &validation) == ESP_OK);
 
     /* Undeclared bindings are still rejected. */
-    solar_os_expansion_binding_t extra_charger[4];
+    solar_os_expansion_binding_t extra_charger[5];
     memcpy(extra_charger, charger_bindings, sizeof(charger_bindings));
-    extra_charger[3] = (solar_os_expansion_binding_t){
-        .kind = SOLAR_OS_EXPANSION_BINDING_ADC, .role = "power_detect", .value = 1};
-    expect_invalid("bq25616", extra_charger, 4,
+    extra_charger[4] = (solar_os_expansion_binding_t){
+        .kind = SOLAR_OS_EXPANSION_BINDING_GPIO, .role = "power_detect", .value = 1};
+    expect_invalid("bq25616", extra_charger, 5,
                    SOLAR_OS_EXPANSION_BINDINGS_UNEXPECTED);
     solar_os_expansion_binding_t extra_battery[3];
     memcpy(extra_battery, battery_bindings, sizeof(battery_bindings));
@@ -225,8 +235,8 @@ int main(void)
     expect_invalid("bq25616", charger_bindings, 1,
                    SOLAR_OS_EXPANSION_BINDINGS_MISSING);
     const solar_os_expansion_binding_t no_power[] = {
-        charger_bindings[0], charger_bindings[2]};
-    expect_invalid("bq25616", no_power, 2,
+        charger_bindings[0], charger_bindings[2], charger_bindings[3]};
+    expect_invalid("bq25616", no_power, 3,
                    SOLAR_OS_EXPANSION_BINDINGS_MISSING);
 
     /* Both devices attach through their public entry points. */
@@ -245,21 +255,21 @@ int main(void)
 
     /* The charger reports input presence from its own pin, so a battery bus
      * fault cannot turn USB presence into a false negative. */
-    power_level = 1;
+    power_mv = 2500;
     solar_os_charger_status_t status;
     assert(solar_os_charger_read_status("charger0", &status) == ESP_OK);
     assert(status.enabled && status.input_present && status.telemetry_unavailable);
     /* A single STAT sample cannot prove a phase, so the state stays unknown. */
     assert(status.state == SOLAR_OS_CHARGER_STATE_UNKNOWN);
 
-    /* Unplugged: not charging is provable from the input line alone. */
-    power_level = 0;
+    /* Unplugged: not charging is provable from the input voltage alone. */
+    power_mv = 0;
     assert(solar_os_charger_read_status("charger0", &status) == ESP_OK);
     assert(!status.input_present && status.telemetry_unavailable);
     assert(status.state == SOLAR_OS_CHARGER_STATE_NOT_CHARGING);
 
     /* Disabled with the cable plugged stays not charging. */
-    power_level = 1;
+    power_mv = 2500;
     assert(solar_os_charger_set_enabled("charger0", false) == ESP_OK);
     assert(levels[39] == 1);
     assert(solar_os_charger_read_status("charger0", &status) == ESP_OK);

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "adc_port.h"
 #include "driver/gpio.h"
 #include "solar_os_bq25616.h"
 #include "solar_os_charger.h"
@@ -24,10 +25,11 @@ static esp_err_t attach(const char *name, int pin)
 {
     const solar_os_expansion_binding_t bindings[] = {
         {.kind = SOLAR_OS_EXPANSION_BINDING_GPIO, .role = "pin", .value = pin},
-        {.kind = SOLAR_OS_EXPANSION_BINDING_GPIO, .role = "power_detect", .value = 9},
+        {.kind = SOLAR_OS_EXPANSION_BINDING_ADC, .role = "power_detect", .value = 9},
         {.kind = SOLAR_OS_EXPANSION_BINDING_PARAMETER, .role = "active", .value = 0},
+        {.kind = SOLAR_OS_EXPANSION_BINDING_PARAMETER, .role = "divider", .value = 2000},
     };
-    return solar_os_bq25616_attach(name, bindings, 3);
+    return solar_os_bq25616_attach(name, bindings, 4);
 }
 
 static void *attach_second(void *arg)
@@ -57,9 +59,19 @@ esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode)
     return ESP_OK;
 }
 
-esp_err_t gpio_config(const gpio_config_t *config)
+esp_err_t adc_port_configure_pin(gpio_num_t pin, adc_atten_t atten,
+                                 adc_bitwidth_t bits)
 {
-    (void)config;
+    (void)pin;
+    (void)atten;
+    (void)bits;
+    return ESP_OK;
+}
+
+esp_err_t adc_port_read(gpio_num_t pin, adc_port_sample_t *sample)
+{
+    (void)pin;
+    *sample = (adc_port_sample_t){.voltage_mv = 2500, .calibrated = true};
     return ESP_OK;
 }
 

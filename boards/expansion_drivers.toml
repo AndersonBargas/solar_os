@@ -1382,10 +1382,10 @@ hint = "gpio"
 role = "power"
 
 [drivers.bq25616]
-summary = "TI BQ25616 battery charger (enable and input lines)"
+summary = "TI BQ25616 battery charger (enable line and input voltage)"
 package = "bq25616"
 targets = ["esp32s3"]
-capabilities = ["gpio"]
+capabilities = ["gpio", "adc"]
 early = true
 default_name = "charger0"
 
@@ -1398,7 +1398,7 @@ required = true
 
 [[drivers.bq25616.bindings]]
 key = "power"
-kind = "gpio"
+kind = "adc"
 hint = "gpio"
 role = "power_detect"
 required = true
@@ -1411,6 +1411,15 @@ role = "active"
 required = true
 min = 0
 max = 1
+
+[[drivers.bq25616.bindings]]
+key = "divider"
+kind = "parameter"
+hint = "1000..10000"
+role = "divider"
+required = true
+min = 1000
+max = 10000
 
 [drivers.bq25896]
 summary = "TI BQ25896 battery charger"

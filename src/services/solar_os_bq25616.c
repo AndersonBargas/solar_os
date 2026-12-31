@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "adc_port.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -18,9 +19,11 @@
  * CE (EN_BAT_CHGn) is active low and the board pulls it down with 100 kOhm, so
  * an undriven pin charges: the hardware default is charging enabled.
  *
- * PWR_IN_VOLT is a 5.1 kOhm/5.1 kOhm divider from VIN_5V on GPIO9: it reads
- * HIGH only well above VBAT, which is what makes an absent input provable. The
- * /PG output is not routed, so power-good cannot be measured.
+ * The input voltage is measured on an ADC pin behind a resistor divider. A
+ * digital read is not enough: a weak supply sags until the charger regulates its
+ * input at VINDPM, 4.17 V at the lowest, and half of that is below the level an
+ * ESP32-S3 pin is guaranteed to read as HIGH. The /PG output is not routed, so
+ * power-good cannot be measured.
  *
  * STAT is not sampled. It is an open-drain output that is LOW during a charge
  * cycle, HIGH when charging completed or the charger is in SLEEP mode, and
@@ -37,6 +40,10 @@
  * fault on the battery bus. */
 
 #define BQ25616_DEVICE_MAX 2U
+/* Midway between the input at which the charger has certainly shut down (3.4 V,
+ * VVBUS_PRESENTZ) and the lowest one it regulates a weak supply to (4.17 V,
+ * VINDPM), so divider and ADC errors do not reach either side. */
+#define BQ25616_INPUT_PRESENT_MV 3800U
 
 typedef struct {
     bool active;
@@ -44,6 +51,7 @@ typedef struct {
     int enable_pin;
     int enable_level;
     int power_pin;
+    int divider_milli;
     bool enabled;
     SemaphoreHandle_t mutex;
     StaticSemaphore_t mutex_storage;
@@ -53,6 +61,7 @@ typedef struct {
     int enable_pin;
     int enable_level;
     int power_pin;
+    int divider_milli;
     bool have_pin;
     bool have_level;
 } bq25616_bindings_t;
@@ -80,6 +89,19 @@ static esp_err_t drive_enable(bq25616_device_t *device, bool enabled)
         : ESP_ERR_INVALID_STATE;
 }
 
+static esp_err_t measure_input(int pin, int divider_milli, bool *present)
+{
+    adc_port_sample_t sample;
+    const esp_err_t err = adc_port_read((gpio_num_t)pin, &sample);
+    if (err != ESP_OK) return err;
+    /* Without calibration there is no voltage to compare. */
+    if (!sample.calibrated) return ESP_ERR_NOT_SUPPORTED;
+    const uint32_t input_mv =
+        ((uint32_t)sample.voltage_mv * (uint32_t)divider_milli + 500U) / 1000U;
+    *present = input_mv >= BQ25616_INPUT_PRESENT_MV;
+    return ESP_OK;
+}
+
 static esp_err_t set_enabled(void *ctx, bool enabled)
 {
     bq25616_device_t *device = ctx;
@@ -103,6 +125,7 @@ static esp_err_t read_status(void *ctx, solar_os_charger_status_t *status)
     const bool active = device->active;
     bool enabled = device->enabled;
     const int power_pin = device->power_pin;
+    const int divider_milli = device->divider_milli;
     const int enable_pin = device->enable_pin;
     const int enable_level = device->enable_level;
     xSemaphoreGive(device->mutex);
@@ -120,7 +143,9 @@ static esp_err_t read_status(void *ctx, solar_os_charger_status_t *status)
         ESP_LOGW(TAG, "charge enable state resynchronised from GPIO%d", enable_pin);
     }
 
-    const bool input = gpio_get_level((gpio_num_t)power_pin) != 0;
+    bool input = false;
+    const esp_err_t err = measure_input(power_pin, divider_milli, &input);
+    if (err != ESP_OK) return err;
 
     solar_os_charger_state_t state = SOLAR_OS_CHARGER_STATE_UNKNOWN;
     if (!enabled || !input) {
@@ -143,10 +168,11 @@ static esp_err_t read_input_present(void *ctx, bool *present)
     bq25616_device_t *device = ctx;
     if (device == NULL || present == NULL) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(device->mutex, portMAX_DELAY);
-    const bool active = device->active;
-    if (active) *present = gpio_get_level((gpio_num_t)device->power_pin) != 0;
+    const esp_err_t ret = device->active
+        ? measure_input(device->power_pin, device->divider_milli, present)
+        : ESP_ERR_INVALID_STATE;
     xSemaphoreGive(device->mutex);
-    return active ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return ret;
 }
 
 static esp_err_t set_input_current_limit(void *ctx, uint16_t current_ma)
@@ -195,13 +221,20 @@ static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings,
             }
             parsed->enable_pin = binding->value;
             parsed->have_pin = true;
-        } else if (binding->kind == SOLAR_OS_EXPANSION_BINDING_GPIO &&
+        } else if (binding->kind == SOLAR_OS_EXPANSION_BINDING_ADC &&
                    strcmp(binding->role, "power_detect") == 0 &&
                    parsed->power_pin < 0) {
             if (!GPIO_IS_VALID_GPIO(binding->value)) {
                 return ESP_ERR_INVALID_ARG;
             }
             parsed->power_pin = binding->value;
+        } else if (binding->kind == SOLAR_OS_EXPANSION_BINDING_PARAMETER &&
+                   strcmp(binding->role, "divider") == 0 &&
+                   parsed->divider_milli == 0) {
+            if (binding->value < 1000 || binding->value > 10000) {
+                return ESP_ERR_INVALID_ARG;
+            }
+            parsed->divider_milli = binding->value;
         } else if (binding->kind == SOLAR_OS_EXPANSION_BINDING_PARAMETER &&
                    strcmp(binding->role, "active") == 0 && !parsed->have_level) {
             if (binding->value < 0 || binding->value > 1) {
@@ -213,24 +246,12 @@ static esp_err_t parse_bindings(const solar_os_expansion_binding_t *bindings,
             return ESP_ERR_INVALID_ARG;
         }
     }
-    /* Without the power line the driver could not tell an absent input from an
+    /* Without the input voltage the driver could not tell an absent input from an
      * unknown one, and the battery service would report a false "battery". */
-    return parsed->have_pin && parsed->have_level && parsed->power_pin >= 0
+    return parsed->have_pin && parsed->have_level && parsed->power_pin >= 0 &&
+           parsed->divider_milli > 0
         ? ESP_OK
         : ESP_ERR_INVALID_ARG;
-}
-
-static esp_err_t configure_input_pin(int pin)
-{
-    /* PWR_IN_VOLT comes from a resistor divider and needs no pull. */
-    const gpio_config_t config = {
-        .pin_bit_mask = 1ULL << pin,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    return gpio_config(&config);
 }
 
 static esp_err_t attach_locked(
@@ -254,6 +275,7 @@ static esp_err_t attach_locked(
     device->enable_pin = parsed.enable_pin;
     device->enable_level = parsed.enable_level;
     device->power_pin = parsed.power_pin;
+    device->divider_milli = parsed.divider_milli;
     strlcpy(device->name, name, sizeof(device->name));
     device->mutex = xSemaphoreCreateMutexStatic(&device->mutex_storage);
     if (device->mutex == NULL) {
@@ -271,7 +293,8 @@ static esp_err_t attach_locked(
                                  GPIO_MODE_INPUT_OUTPUT);
     }
     if (ret == ESP_OK) {
-        ret = configure_input_pin(device->power_pin);
+        ret = adc_port_configure_pin((gpio_num_t)device->power_pin,
+                                     ADC_ATTEN_DB_12, ADC_BITWIDTH_12);
     }
     if (ret != ESP_OK) {
         memset(device, 0, sizeof(*device));
@@ -295,7 +318,7 @@ static esp_err_t attach_locked(
         memset(device, 0, sizeof(*device));
         return ret;
     }
-    ESP_LOGI(TAG, "%s attached: CE GPIO%d level %d, power GPIO%d",
+    ESP_LOGI(TAG, "%s attached: CE GPIO%d level %d, input ADC GPIO%d",
              name, device->enable_pin, device->enable_level, device->power_pin);
     return ESP_OK;
 }

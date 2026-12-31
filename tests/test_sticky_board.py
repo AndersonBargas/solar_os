@@ -391,8 +391,8 @@ int main(void) {
         charger = devices["charger0"]
         battery = devices["battery0"]
         self.assertEqual(charger["driver"], "bq25616")
-        # GPIO39 EN_BAT_CHGn (active low) and GPIO9 PWR_IN_VOLT power detect.
-        self.assertEqual(charger["bindings"], {"pin": 39, "active": 0, "power": 9})
+        # GPIO39 EN_BAT_CHGn (active low) and GPIO9 PWR_IN_VOLT, half the input voltage.
+        self.assertEqual(charger["bindings"], {"pin": 39, "active": 0, "power": 9, "divider": 2000})
         self.assertEqual(battery["bindings"], {"i2c": "i2c0", "addr": 0x55})
         self.assertEqual(board["defines"]["SOLAR_OS_BOARD_PIN_CHG_EN"], "GPIO_NUM_39")
         # Boot drives CE low, which is the same level that active = 0 asserts.
@@ -403,15 +403,21 @@ int main(void) {
         self.assertEqual(pins[40]["policy"], "fixed")
         self.assertEqual(pins[40]["role"], "charger status (CHARGE_STATE)")
         self.assertEqual(pins[9]["policy"], "fixed")
-        self.assertEqual(pins[9]["role"], "external power present (PWR_IN_VOLT)")
+        self.assertEqual(pins[9]["role"], "external power voltage (PWR_IN_VOLT)")
         # The catalog must expose exactly the bindings the drivers parse.
         charger_bindings = {binding["key"]: binding for binding in catalog["drivers"]["bq25616"]["bindings"]}
-        self.assertEqual(set(charger_bindings), {"pin", "power", "active"})
+        self.assertEqual(set(charger_bindings), {"pin", "power", "active", "divider"})
         self.assertEqual(charger_bindings["pin"]["kind"], "gpio")
         self.assertEqual((charger_bindings["pin"]["role"], charger_bindings["pin"]["required"]), ("pin", True))
-        self.assertEqual(charger_bindings["power"]["kind"], "gpio")
+        self.assertEqual(charger_bindings["power"]["kind"], "adc")
         self.assertEqual(charger_bindings["power"]["role"], "power_detect")
         self.assertTrue(charger_bindings["power"]["required"])
         self.assertEqual(charger_bindings["active"]["kind"], "parameter")
         self.assertEqual((charger_bindings["active"]["min"], charger_bindings["active"]["max"]), (0, 1))
         self.assertTrue(charger_bindings["active"]["required"])
+        self.assertEqual(charger_bindings["divider"]["kind"], "parameter")
+        self.assertEqual((charger_bindings["divider"]["min"], charger_bindings["divider"]["max"]), (1000, 10000))
+        self.assertTrue(charger_bindings["divider"]["required"])
+        # The driver reads the voltage through the board's ADC driver.
+        self.assertIn("adc", board["build"]["capabilities"])
+        self.assertIn("adc_esp_idf", board["build"]["drivers"])

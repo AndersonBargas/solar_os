@@ -1623,7 +1623,7 @@ Pins follow the Seeed hardware overview:
 - Touch (GT911): SCL GPIO2, SDA GPIO3, INT GPIO21, RST GPIO41, EN GPIO42; 180-degree panel alignment before display rotation.
 - Buttons: AI/Power GPIO4 (tap: light sleep/wake, hold: shutdown), Up GPIO5 (tap: Up arrow, hold for two seconds: BLE pairing), Down GPIO6 (tap: Down arrow, hold for two seconds: app exit); all active-low.
 - Power: PWR_HOLD GPIO45, PWR_LOCK GPIO46; BQ25616 `charger0`: active-low charge
-  enable GPIO39, USB power detect GPIO9 (HIGH while present)
+  enable GPIO39, USB voltage on GPIO9 (ADC, halved by a divider)
 - Console: UART0 GPIO43/44 (CH343 USB-C bridge), DIO flash
 - Sensor I2C: SCL GPIO0, SDA GPIO1; PCF8563 RTC at `0x51`, SHT40 at `0x44`, BQ27220 at `0x55`
 - microSD: shared display SPI bus, MISO GPIO12, CS GPIO8, power GPIO10
