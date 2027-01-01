@@ -23,6 +23,28 @@ power = "Battery voltage monitoring through ADC."
 sensors = "PCF85063 RTC; SHTC3 temperature and humidity sensor."
 expansion = "I2C, SPI, UART, GPIO, ADC, PWM, and I2S; runtime SPI3 routing on GPIO1/GPIO2/GPIO3/GPIO17."
 
+[devices.waveshare_esp32_p4_wifi6]
+display = "Headless; graphics are available through attachable display targets."
+keyboard = "BOOT button as KEY; attach an external keyboard for typing."
+sound = "ES8311 speaker output and microphone capture."
+storage = "microSD over four-bit SDMMC."
+connectivity = "Wi-Fi and BLE through the onboard ESP32-C6, CH343 USB-to-UART
+console, and USB Serial/JTAG on the USB FS signals." expansion = "40-pin header
+with I2C, SPI, UART, GPIO, ADC, PWM, and I2S." notes = "For ESP32-P4 rev 3.x
+silicon at 400 MHz. The ESP32-C6 needs compatible ESP-Hosted firmware with SDIO
+and Bluetooth support."
+
+[devices.waveshare_esp32_p4_wifi6_rev1_3]
+display = "Headless; graphics are available through attachable display targets."
+keyboard = "BOOT button as KEY; attach an external keyboard for typing."
+sound = "ES8311 speaker output and microphone capture."
+storage = "microSD over four-bit SDMMC."
+connectivity = "Wi-Fi and BLE through the onboard ESP32-C6, CH343 USB-to-UART
+console, and USB Serial/JTAG on the USB FS signals." expansion = "40-pin header
+with I2C, SPI, UART, GPIO, ADC, PWM, and I2S." notes = "For ESP32-P4 rev 1.x
+silicon, including v1.3, at 360 MHz. The ESP32-C6 needs compatible ESP-Hosted
+firmware with SDIO and Bluetooth support."
+
 [devices.solar_writer]
 display = "792×272 dual-SSD1683 e-paper."
 keyboard = "Rotary, menu, and exit controls; attach an external keyboard for typing."
@@ -120,14 +142,27 @@ sensors = "RX8130CE RTC; BMI270 six-axis IMU."
 expansion = "Onboard peripherals share I2C and SPI buses and M5IOE1/M5PM1 control lines. No free ESP32 GPIO slots are available with this target profile."
 notes = "NFC power starts disabled; enable it with nfc power on. Native USB host operation requires an externally powered data adapter. Charger status remains undetermined if the IP2315 has entered LED mode, until USB input power is removed."
 
+[devices.seeed_epaper_101]
+display = "684×1216 portrait E0470A10 e-paper with 16 gray levels and a PWM
+frontlight." keyboard = "FT6336 capacitive touch and four buttons; no built-in
+keyboard." sound = "ES8311 speaker output and microphone capture." storage =
+"microSD over four-bit SDMMC." connectivity = "Wi-Fi, BLE, and USB Serial/JTAG
+console." power = "BQ27220 battery gauge; SY6974B charger; power-key sleep/wake
+and shutdown through the board's power latch." sensors = "PCF8563 RTC; SHT40
+temperature/humidity sensor; LSM6DSO six-axis IMU." expansion = "J2: 5 V, 3.3 V,
+ground, GPIO6–8, and GPIO57–59." notes = "Development kit prototype. The
+frontlight starts off; set it with `setterm backlight`."
+
 [devices.seeed_reterminal_sticky]
-display = "3.97-inch 800×480 SSD1677 monochrome e-paper with Fastwave pulse refresh."
-keyboard = "GT911 capacitive touch and three physical buttons; no built-in keyboard."
-sound = "PWM buzzer output and 16 kHz PDM microphone capture."
-storage = "microSD over shared SPI; nearly 18 MiB of internal FAT storage on 32 MiB flash."
-connectivity = "Wi-Fi, BLE, and CH343 USB-to-UART console."
-power = "BQ27220 battery gauge; BQ25616 charger with on/off control and USB power detection; power-key sleep/wake and shutdown."
-sensors = "PCF8563 RTC; SHT40 temperature/humidity sensor; LSM6DS3TR-C six-axis IMU and hardware gestures."
+display = "3.97-inch 800×480 monochrome e-paper with SSD1677 or SSD2677
+controller detection." keyboard = "GT911 capacitive touch and three physical
+buttons; no built-in keyboard." sound = "PWM buzzer output and 16 kHz PDM
+microphone capture." storage = "microSD over shared SPI; nearly 18 MiB of
+internal FAT storage on 32 MiB flash." connectivity = "Wi-Fi, BLE, and CH343
+USB-to-UART console." power = "BQ27220 battery gauge; BQ25616 charger with
+on/off control and USB power detection; power-key sleep/wake and shutdown."
+sensors = "PCF8563 RTC; SHT40 temperature/humidity sensor; LSM6DS3TR-C six-axis
+IMU and hardware gestures."
 
 [devices.xteink_x4_pro]
 display = "800×480 landscape e-paper; SSD1677/UC8179/UC8279 controller identification; fixed-mix frontlight brightness."
