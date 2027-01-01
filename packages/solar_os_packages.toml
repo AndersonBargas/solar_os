@@ -390,6 +390,11 @@ label = "Telnet client and server"
 category = "Networking"
 members = ["app_telnet", "job_telnetd"]
 
+[groups.ssh_server]
+label = "SSH server"
+category = "Networking"
+members = ["job_sshd"]
+
 [groups.tcp_streams]
 label = "TCP byte streams"
 category = "Networking"
@@ -4090,6 +4095,31 @@ capabilities = ["psram", "wifi"]
 label = "job.telnetd"
 depends = ["service_net"]
 sources = ["jobs/solar_os_telnetd_job.c"]
+capabilities = ["wifi"]
+
+[packages.service_sshd]
+label = "network.sshd"
+depends = ["service_crypto", "service_net", "service_system_api", "service_wifi"]
+sources = [
+  "services/sshd/sshd_main.c",
+  "services/sshd/sshd_shell.c",
+  "services/sshd/sshd_files.c",
+  "services/sshd/sshc_solaros.c",
+  "services/sshd/ssh_transport.c",
+  "services/sshd/ssh_kex.c",
+  "services/sshd/ssh_auth.c",
+  "services/sshd/ssh_channel.c",
+  "services/sshd/ssh_cipher.c",
+  "services/sshd/ssh_keys.c",
+  "services/sshd/sftp.c",
+]
+requires = ["mbedtls", "lwip", "esp_timer"]
+capabilities = ["wifi"]
+
+[packages.job_sshd]
+label = "job.sshd"
+depends = ["service_sshd"]
+sources = ["jobs/solar_os_sshd_job.c"]
 capabilities = ["wifi"]
 
 [packages.job_ftpd]
