@@ -327,7 +327,7 @@ job for periodic polling.
 | `gesture` | `gesture bind source=<name\|*> gesture=<name> [direction=<name\|*>] [cooldown=<ms>] -- <command> [args...]` | Configure a volatile gesture-to-command rule for the `gestures` job. |
 | `gesture` | `gesture bindings` | Show listener state and list volatile gesture bindings, trigger counts, queue drops, cooldowns, and commands. |
 | `gesture` | `gesture unbind <id\|all>` | Remove one volatile gesture binding or all of them. |
-| `screen-keyboard` | `screen-keyboard [status]`; `screen-keyboard show\|hide\|toggle`; `screen-keyboard mode full\|symbols` | Inspect or control the running `screen-keyboard` job. Touch or arrow keys select keys; Enter activates the selection. |
+| `screen-keyboard` | `screen-keyboard [status]`; `screen-keyboard show\|hide\|toggle`; `screen-keyboard mode full\|symbols\|deck` | Inspect or control the running `screen-keyboard` job. Touch or arrow keys select keys; Enter activates the selection. |
 | `status` | `status [--brief\|--full]` | Print a system summary, including the last foreground-app exit code. Display shells under 32 columns default to the three-line clock, Wi-Fi, and battery summary. Use `--full` for the detailed report or `--brief` to select the short summary on any display shell. |
 | `uptime` | `uptime` | Print elapsed time since boot. |
 | `mem` | `mem [policy]` | Print heap and managed PSRAM status. Display shells under 48 columns show free SRAM, PSRAM, and DMA memory in three lines. Use `mem policy` for detailed heap status, allocation-class counters, guarded fallback limits, and the last tagged failure. |
@@ -411,10 +411,14 @@ Profiles:
 
 | Profile | Behavior |
 | --- | --- |
-| `performance` | CPU fixed at 240 MHz, no automatic light sleep. This is the default. |
+| `performance` | CPU fixed at 240 MHz, or at the configured clock on ESP32-P4 (400 MHz, 360 MHz on the revision 1.3 target). No automatic light sleep. This is the default. |
 | `balanced` | CPU fixed at 160 MHz, no automatic light sleep. |
 | `battery` | CPU fixed at 160 MHz with ESP-IDF automatic light sleep. |
 | `lowpower` | CPU fixed at 80 MHz with automatic light sleep and display-shell idle sleep after 60 seconds. |
+
+Firmware for the ESP32-P4 boards and Seeed ePaper 101 is built
+without ESP-IDF power management. Profiles can be selected there, but the CPU
+clock stays at its default and automatic light sleep does not run.
 
 Suspend is different from explicit light sleep. It keeps the runtime, radios,
 background jobs, Inbox notifications, and audio active while the primary
@@ -459,8 +463,10 @@ Cleanup failures are reported and prevent power-down. Use RESET or cycle power
 to restart after a cleanup failure.
 
 Shutdown uses the board's declared hardware power-off provider when available:
-the Pi0cket CL-32 controller, AXP2101 on Waveshare ESP32-S3-ePaper-3.97, and BQ25896
-battery disconnect on T-LoRa-Pager. Xteink X4 Pro drops its peripheral latch;
+the Pi0cket CL-32 controller, AXP2101 on Waveshare ESP32-S3-ePaper-3.97, M5PM1 on
+M5Stack Paper Mono, and battery disconnect through BQ25896 on T-LoRa-Pager or
+SY6970 on T-Deck Max. reTerminal Sticky, LilyGO T-HMI and Seeed
+ePaper 101 release their power latch. Xteink X4 Pro drops its peripheral latch;
 T-Deck Plus and ThinkNode M9 turn off their shared display/peripheral rail.
 Other targets enter ESP32 deep sleep. USB power can keep a board
 alive after its battery is disconnected; deep sleep is the fallback in that
@@ -558,14 +564,16 @@ percentage from 0 to 100 (0 turns them off), or `follow` to track the primary
 display's configured brightness. Independent brightness defaults to 50%; both
 the numeric setting and follow mode are saved across reboots. Follow mode
 requires display brightness control. The keyboard backlights on T-Deck Plus,
-T-LoRa-Pager, ThinkNode M9, and Pi0cket CL-32 use this control. Unsupported hardware
-reports `unsupported`. Suspend and explicit sleep temporarily turn auxiliary
-lighting off; resume restores the selected setting. Shutdown also turns it off.
-The Pi0cket CL-32 companion controller retains its keyboard-activity timeout and fade.
-T-Deck Alt+B toggles the light for the current boot without typing a character
-or saving changes across reboots. Suspend and light sleep preserve this on/off
-choice. Toggling on from a configured level of zero uses 50%. The query shows
-the configured brightness, including while the light is toggled off.
+T-Deck Max, T-LoRa-Pager, ThinkNode M9, and Pi0cket CL-32 and the frontlights
+on M5Stack Paper Mono and Seeed ePaper 101 use this control.
+Unsupported hardware reports `unsupported`. Suspend and explicit sleep
+temporarily turn auxiliary lighting off; resume restores the selected setting.
+Shutdown also turns it off. The Pi0cket CL-32 companion controller retains its
+keyboard-activity timeout and fade. T-Deck Alt+B toggles the light for the
+current boot without typing a character or saving changes across reboots.
+Suspend and light sleep preserve this on/off choice. Toggling on from a
+configured level of zero uses 50%. The query shows the configured brightness,
+including while the light is toggled off.
 
 `backlight` is no longer an alias for display brightness. Scripts that used
 `setterm backlight` for the screen must use `setterm brightness` instead.
@@ -941,6 +949,9 @@ policy.
 | `stream` | `stream status <id>` | Show type, direction, provider, format, owner, counters, and any declared scalar command range. |
 | `stream` | `stream echo <source> [--once] [--rate 1..100]` | Print scalar samples with acquisition time, age and native unit, or byte/event source CSV records. IMU records contain one timestamp and all axes. Default display rate is 10 Hz; Ctrl+C stops. |
 | `stream` | `stream write <scalar-sink> <value> [<scalar-sink> <value> ...] [--rate 1..100] [--duration seconds]` | Publish native float32 scalar values once or periodically. Values outside a declared command range are rejected with the stream ID, value, allowed range, and unit. Ctrl+C ends periodic publishing. |
+| `stream` | `stream compose <name> <field>=<scalar-source> [<field>=<scalar-source> ...]` | Combine scalar sources into one record stream. |
+| `stream` | `stream uncompose <name>` | Remove a composed record stream. |
+| `stream` | `stream schema <record-stream>` | List field indexes, names, types and units of a record stream. |
 | `stream` | `stream tcp listen <name> <port>` | Register an exclusive duplex byte stream backed by a raw TCP listener. Requires TCP byte-stream support. |
 | `stream` | `stream tcp connect <name> <host> <port>` | Register an exclusive duplex byte stream for an outbound TCP connection. |
 | `stream` | `stream tcp remove <name>` | Remove an unclaimed TCP listener or outbound stream. |
@@ -950,11 +961,11 @@ policy.
 | `stream` | `stream ble remove <name>` | Remove an unclaimed BLE stream. |
 | `model` | `model backend`; `model list`; `model info <handle>` | Inspect engine, model inventories across backends, or a resident handle. |
 | `model` | `model load <file.espdl\|file.cact> [timeout_ms]`; `model bundle <bundle.json> [timeout_ms]` | Load a resident raw model through its provider or a checked model bundle from storage. |
-| `stt` | `stt status`; `stt transcribe <file.wav> [--model HANDLE] [--language LANG]`; `stt listen [--duration SEC] [--input STREAM] [--model HANDLE] [--language LANG]` | Transcribe WAV audio or a bounded microphone capture using a loaded transcription-capable model. Select the sole speech model automatically or specify its handle. |
 | `model` | `model mode <handle> <single\|auto\|dual>` | Select execution mode without reloading the model. |
 | `model` | `model unload <handle\|all>` | Explicitly unload models; active operations and retained model references report busy. |
 | `model` | `model slots <processor> <source>`; `model select <processor> <source> <slot>` | List accelerator inventory or select a slot. |
 | `model` | `model upload <processor> <source> <bundle.json> <slot> [--replace]` | Start the model-upload background job; inspect or cancel with job status/stop model-upload. |
+| `stt` | `stt status`; `stt transcribe <file.wav> [--model HANDLE] [--language LANG]`; `stt listen [--duration SEC] [--input STREAM] [--model HANDLE] [--language LANG]` | Transcribe WAV audio or a bounded microphone capture using a loaded transcription-capable model. Select the sole speech model automatically or specify its handle. |
 | `pipeline` | `pipeline list`; `pipeline status <id>` | Inspect native processing jobs, errors and timings. |
 | `pipeline` | `pipeline info <processor> [source] [query]` | Query processor capabilities and models; source defaults to camera0. |
 | `pipeline` | `pipeline start qr <source> [limit] [interval_ms]` | Decode QR codes from files, streams or JPEG RTSP. |

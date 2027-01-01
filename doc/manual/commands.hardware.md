@@ -106,14 +106,15 @@ command reference](commands.md) for shell conventions and other commands.
 | `robot` | `robot joint configure <joint> <key> <value>` | Configure PPR, gearbox ratio, polarities, limits, timing or control gains. |
 | `robot` | `robot joint motor <joint> <motor> <encoder>` | Bind named devices to a velocity joint. |
 | `robot` | `robot joint servo <joint> <provider> <output> <min-us> <max-us> <min-rad> <max-rad> [freq-hz]` | Bind a calibrated input-shaft servo output. |
-| `robot` | `robot joint command <joint> <target>` | Refresh an joint target in radians/second or radians. |
-| `robot` | `robot joint enable\|disable\|close <joint>` | Activate, stop and release, or destroy an joint; see [Robot joints](robot.md). |
+| `robot` | `robot joint command <joint> <target>` | Refresh a joint target in radians/second or radians. |
+| `robot` | `robot joint enable\|disable\|close <joint>` | Activate, stop and release, or destroy a joint; see [Robot joints](robot.md). |
 | `osc` | `osc bindings` | Inspect configured OSC bindings and served and requested runtime subscriptions. |
 | `osc` | `osc send <[tcp://]host:port> <address> <value> [value ...] [--rate 1..100] [--duration seconds]` | Send one to eight float32 arguments in one OSC message over UDP or TCP, once or periodically. Ctrl+C stops. |
 | `osc` | `osc query <[tcp://]host:port> node\|streams\|parameters\|bindings\|subscriptions [name]` | Discover a remote node, live resources, configured bindings and active subscriptions. |
-| `osc` | `osc get <host:port> <path> [--normalized]` or `osc set <host:port> <path> <value> [--normalized]` | Read or set a remote parameter and display its current value. |
-| `osc` | `osc subscribe <host:port> binding <name>` | Create a job-managed subscription to a configured outgoing binding. |
-| `osc` | `osc subscribe <host:port> stream\|parameter\|parameter-normalized <source> <address> [rate=hz] [delta=value] [send=change\|always] [edge=rising\|falling\|both]` | Create a job-managed subscription to a readable stream or parameter. |
+| `osc` | `osc query <[tcp://]host:port> records <stream>` | List the fields of a remote record stream. |
+| `osc` | `osc get <[tcp://]host:port> <path> [--normalized]` or `osc set <[tcp://]host:port> <path> <value> [--normalized]` | Read or set a remote parameter and display its current value. |
+| `osc` | `osc subscribe <[tcp://]host:port> binding <name>` | Create a job-managed subscription to a configured outgoing binding. |
+| `osc` | `osc subscribe <[tcp://]host:port> stream\|record\|parameter\|parameter-normalized <source> <address> [rate=hz] [delta=value] [send=change\|always] [edge=rising\|falling\|both]` | Create a job-managed subscription to a readable stream, record or parameter. |
 | `osc` | `osc subscriptions` or `osc unsubscribe <subscription-id>` | Inspect runtime subscriptions on either device or remove a receiver subscription by local ID. |
 | `osc` | `osc monitor [address]` or `osc hz <address> [window=seconds]` | Inspect incoming messages or measure a topic's received message frequency in a rolling window. |
 | `osc` | `osc bind <name> parameter\|parameter-normalized <path> <address> [rate=hz] [delta=value] [send=change\|always]` | Publish live native or normalized parameter values. |
@@ -275,9 +276,10 @@ or Escape stops it between refreshes. The command returns to the shell after
 restoring the saved image and previous refresh mode, including pulse tuning.
 Sleep and shutdown interrupt recovery before the power transition.
 
-Recovery is available on all built-in EPD drivers: every SSD1683 profile,
-SSD1685, SSD1677, UC8179, and UC8279, including the X4 display wrapper and
-runtime-attached panels. LCD, RLCD, and other display types return unsupported.
+Recovery is available on SSD1677, SSD1680, every SSD1683 profile, SSD1685,
+SSD2677, UC8179, UC8253, and UC8279, including the X4 display wrapper and
+runtime-attached panels. IT8951, E0470A10 and raw parallel e-paper, LCD, RLCD,
+and other display types return unsupported.
 It claims the whole physical target; close apps
 or remove layouts that own it first. A display-shell session can recover its
 own target without closing that session. Ordinary presentation and pulse scans
