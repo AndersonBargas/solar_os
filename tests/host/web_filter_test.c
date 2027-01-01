@@ -56,6 +56,28 @@ static const char *web_current_base_url(void) { return web.base_url; }
 static bool web_resolve_url(const char *base, const char *href, char *out, size_t out_len)
 { (void)base; return strlcpy(out, href, out_len) < out_len; }
 
+static unsigned fetched_blocks, decoded_images;
+static size_t fetched_len;
+void solar_os_memory_free(void *data) { fetched_blocks -= data != NULL; free(data); }
+static const char *web_file_url_path(const char *url) { (void)url; return NULL; }
+static bool test_network(const void *unused) { (void)unused; return true; }
+#define solar_os_network_path_get_preferred test_network
+static bool web_url_is_unsupported_image(const char *url) { (void)url; return false; }
+static void web_send_message(web_event_type_t type, const char *message) { (void)type; (void)message; }
+static void web_update_image_line_heights(void) {}
+static esp_err_t web_fetch_bytes(const char *url, size_t max_len, uint8_t **data, size_t *len,
+                                 bool *truncated, int *status)
+{
+    (void)url; (void)max_len;
+    *data = malloc(64); *len = fetched_len; *truncated = false; *status = 200;
+    fetched_blocks++;
+    return ESP_OK;
+}
+static esp_err_t web_decode_image_bytes(web_image_t *image, const uint8_t *data, size_t len,
+                                        const char *src)
+{ (void)image; (void)data; (void)len; (void)src; decoded_images++; return ESP_OK; }
+#define SOLAR_OS_LOGW(...) ((void)0)
+
 #include "web_page.inc"
 
 static void open_page(void)
@@ -279,6 +301,19 @@ static void test_limits(void)
     free(page);
 }
 
+/* An answer without a body must give its download buffer back. */
+static void test_empty_image(void)
+{
+    static const char page[] = "<img src=/a.gif><img src=/b.gif>";
+    for (fetched_len = 0; fetched_len <= 8; fetched_len += 8) {
+        load(page, sizeof(page) - 1U, 7);
+        web_parse_html();
+        decoded_images = 0;
+        web_load_images();
+        assert(fetched_blocks == 0 && decoded_images == (fetched_len ? 2U : 0U));
+    }
+}
+
 static void expect_error(esp_err_t err, int status, const char *expected)
 {
     char message[WEB_STATUS_MAX];
@@ -330,6 +365,7 @@ int main(int argc, char **argv)
     test_link_labels();
     test_content_after_large_script();
     test_limits();
+    test_empty_image();
     test_error_messages();
     open_page();
     return 0;

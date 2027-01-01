@@ -2661,6 +2661,7 @@ static void web_load_images(void)
                           truncated ? "yes" : "no",
                           (unsigned)WEB_IMAGE_MAX_BYTES,
                           resolved);
+            solar_os_memory_free(data);
             continue;
         }
 

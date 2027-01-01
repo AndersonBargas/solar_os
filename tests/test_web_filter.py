@@ -31,7 +31,7 @@ class WebFilterTest(unittest.TestCase):
             "web_add_form", "web_add_control", "web_add_control_line",
             "web_add_image", "web_add_image_line", "web_item_seen", "web_rebuild_items",
             "web_tag_is_block", "web_tag_is_heading", "web_skip_element", "web_parse_html",
-            "web_describe_http_error",
+            "web_describe_http_error", "web_load_images",
         ))
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
