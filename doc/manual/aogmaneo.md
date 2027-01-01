@@ -9,11 +9,11 @@ agent_reference_sections = true
 +++
 # AOgmaNeo online learning
 
-AOgmaNeo is an optional resident native library for ESP32-S3 boards with
-executable PSRAM. It supplies sparse predictive hierarchies, reinforcement
-learning actors, and image encoding/reconstruction to native C apps and jobs,
-Python and Lua.
-The provider ID is `aogmaneo`, with provider ABI 1.
+AOgmaNeo is an optional resident native library for ESP32-S3, ESP32-P4 and ESP32-S31
+boards with executable PSRAM. It supplies sparse predictive hierarchies,
+reinforcement learning actors, and image encoding/reconstruction to native C
+apps and jobs, Python and Lua. The provider ID is `aogmaneo`, with provider ABI
+1.
 
 ## Quick reference
 

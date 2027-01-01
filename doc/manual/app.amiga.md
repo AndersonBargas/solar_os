@@ -11,8 +11,8 @@ agent_reference_sections = true
 # amiga
 
 `amiga` emulates an Amiga 500 with 1 MiB RAM, keyboard, mouse, joystick,
-audio and one read-only floppy drive. It requires an ESP32-S3 board with
-PSRAM, graphics and native-module support.
+audio and one read-only floppy drive. It requires an ESP32-S3, ESP32-P4 or ESP32-S31
+board with PSRAM, graphics and native-module support.
 
 ## Quick reference
 

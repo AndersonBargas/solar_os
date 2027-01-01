@@ -9,8 +9,9 @@ packages_any = ["service_meshcore", "service_meshcore_ble"]
 +++
 # MeshCore companion messaging
 
-MeshCore is an optional module for ESP32-S3 builds with PSRAM.
-Install the [MeshCore bundle](https://github.com/vulcanlogic/solaros-meshcore) with
+MeshCore is an optional module for ESP32-S3, ESP32-P4 and ESP32-S31 builds with
+PSRAM. Install the
+[MeshCore bundle](https://github.com/vulcanlogic/solaros-meshcore) with
 `pkg install meshcore`. It includes the shell command, both workers, and the
 `messaging-meshcore` provider. The available transports depend on the firmware
 flavor and the board’s radio expansion and BLE capabilities.

@@ -10,12 +10,12 @@ agent_reference_sections = true
 +++
 # Tiny386
 
-Tiny386 is an external foreground app for ESP32-S3 devices with PSRAM,
-graphics, and native-module support. It emulates a 386 PC with 2 MiB RAM,
-256 KiB VGA RAM, PS/2 keyboard, timers, RTC, a floppy drive, and an IDE hard
-drive. SeaBIOS and
-the VGA BIOS are embedded in the module. Guest disk images are supplied
-separately. Networking, mouse, and audio are not supported.
+Tiny386 is an external foreground app for ESP32-S3, ESP32-P4 and ESP32-S31
+devices with PSRAM, graphics, and native-module support. It emulates a 386 PC
+with 2 MiB RAM, 256 KiB VGA RAM, PS/2 keyboard, timers, RTC, a floppy drive, and
+an IDE hard drive. SeaBIOS and the VGA BIOS are embedded in the module. Guest
+disk images are supplied separately. Networking, mouse, and audio are not
+supported.
 
 ## Quick reference
 

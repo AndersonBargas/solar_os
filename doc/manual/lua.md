@@ -11,11 +11,11 @@ agent_reference_sections = true
 # SolarOS Lua API
 
 The `lua` foreground application runs an interactive REPL or executes
-`.lua` files from storage. On ESP32-S3 firmware with native modules, install
-it with `pkg install lua` when Lua is absent. This overview and its service
-API references describe the full bindings provided by the built-in runtime.
-The downloadable runtime includes the bindings used by the official
-[Playground](playground.md) Lua apps.
+`.lua` files from storage. On ESP32-S3, ESP32-P4 or ESP32-S31
+firmware with native modules, install it with `pkg install lua` when Lua is
+absent. This overview and its service API references describe the full bindings
+provided by the built-in runtime. The downloadable runtime includes the bindings
+used by the official [Playground](playground.md) Lua apps.
 
 The SolarOS API is preloaded as the global table `solaros`. A minimal `require("solaros")` shim is also provided:
 

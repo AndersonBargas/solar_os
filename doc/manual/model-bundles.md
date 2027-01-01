@@ -42,9 +42,10 @@ loaded provider's identity and audio contract. Transcription bundles expose
 mono signed 16-bit PCM, a sample rate and maximum sample count, and UTF-8
 transcript and language results.
 
-Install the `cactus` library and a Whistle bundle on ESP32-P4. Load the displayed
-`bundle.json` with `model bundle` and use the resident handle with `stt` or
-`solaros.stt`. The tensor `run_bundle` API is for tensor bundles. See
+Install the `cactus` library and a Whistle bundle on
+ESP32-S3, ESP32-P4 or ESP32-S31. Load the displayed `bundle.json` with
+`model bundle` and use the resident handle with `stt` or `solaros.stt`. The
+tensor `run_bundle` API is for tensor bundles. See
 [Local speech recognition](inference.md#local-speech-recognition).
 
 ### Tensor bundles (version one)

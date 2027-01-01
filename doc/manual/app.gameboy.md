@@ -10,10 +10,10 @@ agent_reference_sections = true
 +++
 # Game Boy
 
-Game Boy is an external foreground app for ESP32-S3 devices with PSRAM,
-graphics, and native-module support. It runs original Game Boy (DMG) ROMs up to
-4 MiB. Game Boy Color-only ROMs and unsupported cartridge controllers are
-rejected. No ROM images are bundled.
+Game Boy is an external foreground app for ESP32-S3, ESP32-P4 and ESP32-S31
+devices with PSRAM, graphics, and native-module support. It runs original Game
+Boy (DMG) ROMs up to 4 MiB. Game Boy Color-only ROMs and unsupported cartridge
+controllers are rejected. No ROM images are bundled.
 
 ## Quick reference
 

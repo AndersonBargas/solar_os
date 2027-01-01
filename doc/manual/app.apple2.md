@@ -10,11 +10,12 @@ agent_reference_sections = true
 +++
 # Apple II Plus
 
-Apple II Plus is an external foreground app for ESP32-S3 devices with PSRAM,
-graphics, and native-module support. It emulates a 6502, 64 KiB RAM including
-the language card, 40-column text, lores/hires and mixed graphics, two Disk II
-drives, keyboard, paddles, and speaker. Undocumented CPU opcodes act as NOPs.
-Apple II Plus and Disk II firmware ROMs are bundled. Supply disk images separately.
+Apple II Plus is an external foreground app for ESP32-S3, ESP32-P4 and ESP32-S31
+devices with PSRAM, graphics, and native-module support. It emulates a 6502, 64
+KiB RAM including the language card, 40-column text, lores/hires and mixed
+graphics, two Disk II drives, keyboard, paddles, and speaker. Undocumented CPU
+opcodes act as NOPs. Apple II Plus and Disk II firmware ROMs are bundled. Supply
+disk images separately.
 
 ## Quick reference
 

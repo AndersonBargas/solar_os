@@ -2623,7 +2623,7 @@ remain resident until explicitly unloaded or the device reboots. See
 [Native image pipelines](pipelines.md#install-a-model-and-process-the-local-camera)
 for a Zoo-to-camera workflow and a Python detection example. Catalog task
 names describe the model; check its result adapter before selecting a script.
-Raw tensor bundles need model-specific interpretation. On ESP32-P4, Whistle
+Raw tensor bundles need model-specific interpretation. Whistle
 bundles use the `cactus` library and `service.stt`. Install the library through
 `pkg` if the Zoo shows the provider is missing. Load the installed bundle and
 use `stt listen` or `stt transcribe` for local speech recognition.

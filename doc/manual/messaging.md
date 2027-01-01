@@ -36,9 +36,9 @@ Removal requires writable mounted storage.
 
 ## Optional messaging providers
 
-On supported ESP32-S3 devices, install [MeshCore](meshcore.md) for LoRa
-radio or BLE companion messaging, or [Reticulum](reticulum.md) for LXMF
-over TCP or LoRa:
+On supported ESP32-S3, ESP32-P4 and ESP32-S31 devices, install
+[MeshCore](meshcore.md) for LoRa radio or BLE companion messaging, or
+[Reticulum](reticulum.md) for LXMF over TCP or LoRa:
 
 ```text
 pkg install meshcore

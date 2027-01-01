@@ -11,10 +11,10 @@ packages_any = ["service_messaging"]
 
 The [Reticulum module](https://github.com/vulcanlogic/solaros-reticulum) uses microReticulum to connect to an existing node over
 TCP, a LoRa packet radio using RNode framing, or both. Install the package
-on supported ESP32-S3 builds with PSRAM, SD storage, and Wi-Fi. The package
-installs the shell command, background job, and LXMF provider.
-The node is a leaf: it does not forward traffic for other nodes. It carries
-identity, announces, path discovery, and LXMF messaging.
+on supported ESP32-S3, ESP32-P4 and ESP32-S31 builds with PSRAM, SD storage,
+and Wi-Fi. The package installs the shell command, background job, and LXMF
+provider. The node is a leaf: it does not forward traffic for other nodes. It
+carries identity, announces, path discovery, and LXMF messaging.
 
 ## Quick start
 

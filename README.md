@@ -50,29 +50,30 @@ Use `git` to version text files and scripts, review diffs, create branches,
 and synchronize small projects with GitHub, Bitbucket or another Git server.
 Public repositories can be cloned over HTTPS without signing in; authenticated
 fetch and push use the device's SSH key. Install Git with `pkg install git` on
-supported ESP32-S3 boards with Wi-Fi and PSRAM. A custom build can enable the
-`git` firmware group. See [Git version control](doc/manual/git.md) for setup
-and workflows.
+supported ESP32-S3, ESP32-P4 and ESP32-S31 boards with Wi-Fi and PSRAM. A custom
+build can enable the `git` firmware group. See
+[Git version control](doc/manual/git.md) for setup and workflows.
 
 ## C development on the device
 
-Install the `cc` command and TinyCC compiler with `pkg install cc` on ESP32-S3
-boards with PSRAM. Compile a source file with `cc hello.c -o hello.elf`, then
-run it with `load hello.elf`. A custom build can enable the `cc` firmware group
-with the [solaros-tinycc repository](https://github.com/vulcanlogic/solaros-tinycc)
-checked out beside SolarOS, or set `SOLAROS_TINYCC_DIR` to its path.
-See
-[C development](doc/manual/c.md)
-for a complete example, project builds, and SDK browsing.
+Install the `cc` command and TinyCC compiler with `pkg install cc` on
+ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM. Compile a source file with
+`cc hello.c -o hello.elf`, then run it with `load hello.elf`. A custom build can
+enable the `cc` firmware group with the
+[solaros-tinycc repository](https://github.com/vulcanlogic/solaros-tinycc)
+checked out beside SolarOS, or set `SOLAROS_TINYCC_DIR` to its path. See
+[C development](doc/manual/c.md) for a complete example, project builds, and SDK
+browsing.
 
 ## Scripted vision and model inference
 
 Python and Lua scripts can use native image processing, and
-resident model inference through SolarOS services. On ESP32-S3 boards with
-PSRAM, use [Zoo](doc/manual/apps.md#zoo) to browse and install model bundles,
-then load them with `model bundle PATH` or `solaros.inference.load_bundle`.
-Bundles provide checked input preparation and built-in classification or
-PICO detection results; other models can expose raw tensors.
+resident model inference through SolarOS services. On
+ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM, use
+[Zoo](doc/manual/apps.md#zoo) to browse and install model bundles, then load
+them with `model bundle PATH` or `solaros.inference.load_bundle`. Bundles
+provide checked input preparation and built-in classification or PICO detection
+results; other models can expose raw tensors.
 
 [Native image pipelines](doc/manual/pipelines.md) process stored pictures,
 camera streams, or JPEG RTSP feeds in background jobs. Scripts can read the
@@ -91,13 +92,13 @@ examples, package requirements, and model compatibility.
 
 ## External native modules
 
-On ESP32-S3 devices with PSRAM, SolarOS supports trusted external apps, jobs,
-and drivers. Use `pkg` to browse a compatible module catalog and install
-modules on storage. Foreground apps appear in the app registry and launch by
-name or through `session create`; resumable apps retain their state when
-switching sessions and release display and audio for the selected app.
-After a firmware update, `pkg` can still list and remove installed modules
-offline. See [Native ELF modules](doc/manual/native-modules.md).
+On ESP32-S3, ESP32-P4 and ESP32-S31 devices with PSRAM, SolarOS supports
+trusted external apps, jobs, and drivers. Use `pkg` to browse a compatible
+module catalog and install modules on storage. Foreground apps appear in the app
+registry and launch by name or through `session create`; resumable apps retain
+their state when switching sessions and release display and audio for the
+selected app. After a firmware update, `pkg` can still list and remove installed
+modules offline. See [Native ELF modules](doc/manual/native-modules.md).
 
 [Apple II Plus](doc/manual/app.apple2.md) and
 [Game Boy](doc/manual/app.gameboy.md) are external foreground apps. Install

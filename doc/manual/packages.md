@@ -58,8 +58,8 @@ reinstall the consumer to restore its declared dependencies.
 
 ## Optional development tools
 
-On supported ESP32-S3 boards with PSRAM, install the Git client and C
-compiler when needed:
+On supported ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM, install the
+Git client and C compiler when needed:
 
 ```text
 pkg install git
@@ -89,8 +89,8 @@ workers, engines and drivers:
 
 | Group | Use | Guide |
 | --- | --- | --- |
-| `git` | Include the Git client in firmware on ESP32-S3 boards with PSRAM. | [Git](git.md) |
-| `cc` | Compile native C applications with the built-in command and TinyCC provider on ESP32-S3 boards with PSRAM. | [C development](c.md) |
+| `git` | Include the Git client in firmware on ESP32-S3, ESP32-P4 and ESP32-S31 boards with Wi-Fi and PSRAM. | [Git](git.md) |
+| `cc` | Compile native C applications with the built-in command and TinyCC provider on ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM. | [C development](c.md) |
 | `inference_backend` | Include the ESP-DL engine in firmware; otherwise install the `espdl` library. | [Model inference](inference.md) |
 | `zoo` | Browse and install model bundles. | [Zoo](apps.md#zoo) |
 | `pipelines` | Include the model-upload worker for native image pipelines. Also select the desired processor. | [Image pipelines](pipelines.md) |
@@ -167,13 +167,14 @@ synthesis, broad expansion-driver collections, external radio stacks, Lua,
 built-in games, video playback, and RTSP are omitted. Board and target
 requirements still prune unsupported features from every profile.
 
-On ESP32-S3 boards with PSRAM, all profiles include `pkg` for installing
-native modules. Native-module installation is unavailable on classic ESP32;
-Python and Playground remain available on its PSRAM boards. Builds that
-include the inference service can use the downloadable `espdl` library.
-Custom profiles can select `inference_backend` to include the ESP-DL engine
-in firmware when the [solaros-espdl checkout](https://github.com/vulcanlogic/solaros-espdl)
-is available. Set `SOLAROS_ESPDL_DIR` if it is outside the sibling layout.
+On ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM, all profiles include
+`pkg` for installing native modules. Native-module installation is unavailable
+on classic ESP32; Python and Playground remain available on its PSRAM boards.
+Builds that include the inference service can use the downloadable `espdl`
+library. Custom profiles can select `inference_backend` to include the ESP-DL
+engine in firmware when the
+[solaros-espdl checkout](https://github.com/vulcanlogic/solaros-espdl) is
+available. Set `SOLAROS_ESPDL_DIR` if it is outside the sibling layout.
 
 ## Application requirements
 

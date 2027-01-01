@@ -10,7 +10,8 @@ agent_reference_sections = true
 +++
 # Macintosh Plus
 
-Mac is an external foreground app for ESP32-S3 boards with PSRAM, graphics
+Mac is an external foreground app for ESP32-S3, ESP32-P4 and ESP32-S31
+boards with PSRAM, graphics
 and native-module support. It emulates a Macintosh Plus with 4 MiB RAM,
 a monochrome screen matching the selected display, keyboard, mouse and one disk image.
 Audio and networking are not supported.

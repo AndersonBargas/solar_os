@@ -158,8 +158,9 @@ restored with the startup script. Run `setterm startup` to find its path.
 **Schedules** run actions at a time or interval; they do not launch foreground apps.
 
 Python and Lua use the `solaros` APIs to access these services. **Playground**
-installs script apps. On supported ESP32-S3 boards with PSRAM, **native modules**
-add compiled apps, jobs, or drivers. Install only code you trust.
+installs script apps. On supported ESP32-S3, ESP32-P4 and ESP32-S31
+boards with PSRAM, **native modules** add compiled apps, jobs, or drivers.
+Install only code you trust.
 
 See [Storage](storage.md), [Scripting](script.conventions.md),
 [Playground](playground.md), [Native apps](native-app.md), and

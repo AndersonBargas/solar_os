@@ -1169,7 +1169,8 @@ meshcore advert flood
 chat
 ```
 
-The job requires an ESP32-S3 with PSRAM and a packet-radio expansion capability. It claims the
+The job requires an ESP32-S3, ESP32-P4 or ESP32-S31 with PSRAM and a
+packet-radio expansion capability. It claims the
 radio, applies the explicit regional profile, sends one zero-hop startup
 advert, and continuously handles adverts, direct messages, ACKs, and group
 messages. Its complete protocol context is allocated as external-required

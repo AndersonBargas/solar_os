@@ -11,8 +11,8 @@ agent_reference_sections = true
 # Uxn
 
 The [Uxn module](https://github.com/vulcanlogic/solaros-uxn) runs Varvara 79K ROMs
-on ESP32-S3 devices with PSRAM. Use `uxn` for graphical ROMs on devices with a
-display or `uxncli` for console ROMs in any shell.
+on ESP32-S3, ESP32-P4 and ESP32-S31 devices with PSRAM. Use `uxn` for graphical
+ROMs on devices with a display or `uxncli` for console ROMs in any shell.
 
 ## Quick reference
 

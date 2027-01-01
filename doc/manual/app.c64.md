@@ -11,8 +11,8 @@ agent_reference_sections = true
 # c64
 
 `c64` emulates a PAL Commodore 64 with 64 KiB RAM, VIC-II graphics, CIA
-timers, keyboard, joystick and SID audio. It requires an ESP32-S3 board
-with graphics, PSRAM and native-module support.
+timers, keyboard, joystick and SID audio. It requires an ESP32-S3, ESP32-P4 or
+ESP32-S31 board with graphics, PSRAM and native-module support.
 
 ## Quick reference
 

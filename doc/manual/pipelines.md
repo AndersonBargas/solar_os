@@ -70,11 +70,11 @@ including after the job stops, until replacement or pipeline destruction.
 
 ### Install a model and process the local camera
 
-On ESP32-S3 with PSRAM, open [`zoo`](apps.md#zoo), select the pedestrian PICO
-bundle, and download it. Zoo displays the installed `bundle.json` path in
-the entry's details. The example below uses SD storage and version `1.0.0`;
-replace the path with the one shown by Zoo. With flash storage, the path
-starts with `/flash/dl/zoo/` instead of `/sdcard/dl/zoo/`.
+On ESP32-S3, ESP32-P4 and ESP32-S31 with PSRAM, open [`zoo`](apps.md#zoo),
+select the pedestrian PICO bundle, and download it. Zoo displays the installed
+`bundle.json` path in the entry's details. The example below uses SD storage and
+version `1.0.0`; replace the path with the one shown by Zoo. With flash storage,
+the path starts with `/flash/dl/zoo/` instead of `/sdcard/dl/zoo/`.
 
 Use `stream list` to find the camera source and its current owner. If `rtspd`
 or `cam-webd` owns it, stop that job before starting a direct camera pipeline.

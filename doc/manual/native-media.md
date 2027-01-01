@@ -30,9 +30,10 @@ same underlying services, resident models and processing limits.
 Application modules import `solar_os_native_host_v1` from
 `solar_os_native_abi.h`. Check `abi_version` and `struct_size` before accessing
 the appended `get_service` member. Its presence requires a 24-byte host table
-on ESP32-S3; declare `minimum_host_api_size=24` in the module manifest. Older
-output-only modules requiring the original 20-byte prefix remain compatible.
-Resident jobs use the existing `solar_os_native_job_host_v1().get_service`.
+on every native module target; declare `minimum_host_api_size=24` in the module
+manifest. Older output-only modules requiring the original 20-byte prefix remain
+compatible. Resident jobs use the existing
+`solar_os_native_job_host_v1().get_service`.
 
 `get_service(name, abi_version, minimum_struct_size)` returns a borrowed,
 constant table, or NULL for an unknown name, unsupported ABI, insufficient

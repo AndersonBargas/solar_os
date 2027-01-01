@@ -12,7 +12,7 @@ agent_reference_sections = true
 
 Write C source files on your device, compile them with `cc`, and run the
 resulting native programs from the SolarOS shell. The compiler uses TinyCC
-and targets ESP32-S3 boards with PSRAM.
+and targets ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM.
 
 ## Get the compiler
 
@@ -142,7 +142,8 @@ for supported language features and library functions.
 
 ## Quick reference
 
-On ESP32-S3 boards with PSRAM, install the compiler with `pkg install cc`.
+On ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM, install the compiler with
+`pkg install cc`.
 Custom builds can select the `cc` firmware group. Inspect
 `pkg system` for compiled packages. `cc` and `cc --help` show usage. Compile with
 `cc hello.c -o hello.elf`, then run `load hello.elf`. Use `cc build [cc.toml]`

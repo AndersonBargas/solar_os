@@ -176,11 +176,12 @@ handles; source pixels stay unchanged. See [Computer vision](vision.md).
 
 ## Model inference and background pipelines
 
-`solaros.inference` loads resident models and checked bundles on ESP32-S3
-with PSRAM. Use `load_bundle` and `run_bundle` for native image preparation
-and built-in classification or PICO detection results. Raw models expose
-named tensor inputs and outputs. See [Model inference](inference.md) and
-[Model bundles](model-bundles.md) for the shared Python/Lua contract.
+`solaros.inference` loads resident models and checked bundles on
+ESP32-S3, ESP32-P4 and ESP32-S31 with PSRAM. Use `load_bundle` and `run_bundle`
+for native image preparation and built-in classification or PICO detection
+results. Raw models expose named tensor inputs and outputs. See
+[Model inference](inference.md) and [Model bundles](model-bundles.md) for the
+shared Python/Lua contract.
 
 `solaros.pipeline` runs QR or model processing as an OS-owned background job
 over stored images, camera streams, or JPEG RTSP feeds. Scripts can configure

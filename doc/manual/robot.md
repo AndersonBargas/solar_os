@@ -15,8 +15,10 @@ configure the OS encoder, motor and controller services; standalone controllers
 can use those services without the robot library. Previous device settings are
 restored on disable or stop.
 Robot joints work without URDF or a display. The same library also provides
-[URDF models, transforms and differential drive](robot-models.md). Native
-libraries require ESP32-S3, executable PSRAM and the native-module service.
+[URDF models, transforms and differential drive](robot-models.md). The
+library requires executable PSRAM and the native-module service. It is
+published for ESP32-S3, ESP32-P4 and ESP32-S31; the shell, Python and Lua
+frontends are included in ESP32-S3 firmware only.
 
 An expanded URDF can also declare motor/encoder velocity joints and PWM servo
 position joints in its `solar_os` block. Load the model, then use `robot start`

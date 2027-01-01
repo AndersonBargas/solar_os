@@ -14,12 +14,12 @@ applications. It downloads one catalog from the configured repository and
 presents its categories as a foldable tree. The catalog distributes source and
 assets.
 
-On ESP32-S3 firmware with native modules, use `pkg install lua` to add Lua
-when it is absent. Playground detects either the installed or built-in
-runtime. You can return to the saved Playground catalog after installation.
-Boing also needs `pkg install jet`. On an ESP32-S3 with PSRAM and native
-module support, use `pkg install livescript` to enable LiveScript apps.
-Refresh the catalog to find the examples.
+On ESP32-S3, ESP32-P4 or ESP32-S31 firmware with native modules, use
+`pkg install lua` to add Lua when it is absent. Playground detects either the
+installed or built-in runtime. You can return to the saved Playground catalog
+after installation. Boing also needs `pkg install jet`. On the same firmware,
+use `pkg install livescript` to enable LiveScript apps. Refresh the catalog to
+find the examples.
 
 ```text
 pkg install livescript
@@ -33,10 +33,11 @@ or later and LiveScript 0.10.0 or later. LiveScript sessions can also suspend
 and resume when the runtime opts in. See the
 [LiveScript guide](https://github.com/nilseuropa/solaros-livescript#readme).
 
-On ESP32-S3 with PSRAM, Playground can also build C projects using the
-built-in `cc` compiler or the `cc` package. Try `playground install hello-c`
-followed by `playground run hello-c`. See the [C guide](c.md#build-a-project)
-for project files and installed library dependencies.
+On ESP32-S3, ESP32-P4 and ESP32-S31 with PSRAM, Playground can also build C
+projects using the built-in `cc` compiler or the `cc` package. Try
+`playground install hello-c` followed by `playground run hello-c`. See the
+[C guide](c.md#build-a-project) for project files and installed library
+dependencies.
 
 Start the browser:
 
