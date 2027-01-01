@@ -13,7 +13,9 @@ The emotion engine draws procedural eyes on a supported display target and
 can play short reaction sounds. A script chooses the expression; a separate
 worker advances the animation while the script performs other work.
 
-The optional `emotion` native library requires ESP32-S3 with executable PSRAM.
+Faces in Python and Lua require ESP32-S3 with executable PSRAM and the optional
+`emotion` native library. The library is also published for ESP32-P4 and
+ESP32-S31, for native C modules.
 The firmware must include the emotion runtime and Python or Lua. The standard
 Python and Lua package groups select the runtime on compatible boards. Sound
 also requires the audio service and an available output device.
