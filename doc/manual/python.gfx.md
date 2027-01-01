@@ -217,7 +217,7 @@ Fonts:
 - `FONT_ITALIC_12`, `FONT_ITALIC_14`, `FONT_ITALIC_16`, `FONT_ITALIC_18`, `FONT_ITALIC_20`, `FONT_ITALIC_22`, `FONT_ITALIC_24`
 - `FONT_BOLD_ITALIC_12`, `FONT_BOLD_ITALIC_14`, `FONT_BOLD_ITALIC_16`, `FONT_BOLD_ITALIC_18`, `FONT_BOLD_ITALIC_20`, `FONT_BOLD_ITALIC_22`, `FONT_BOLD_ITALIC_24`
 
-Italic constants currently map to the closest upright face in the trimmed firmware font set.
+Italic and bold-italic constants select the matching built-in italic faces.
 
 Functions:
 

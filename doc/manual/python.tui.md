@@ -31,6 +31,8 @@ Attributes:
 - `NORMAL`
 - `BOLD`
 - `INVERSE`
+- `ITALIC`
+- `UNDERLINE`
 
 Functions:
 
@@ -84,6 +86,10 @@ editable input row. Set `masked=True` to draw one `*` per UTF-8 character. The
 mask is render-only: `text` and the value returned by `input_edit()` remain
 unchanged, so a script must still avoid logging secrets and discard them when
 they are no longer needed.
+
+`input_edit(text, cursor, view, key, width, capacity)` applies one key to the
+editable text and returns the new text, cursor, view and action. The action is
+`INPUT_NONE`, `INPUT_CHANGED`, `INPUT_SUBMIT` or `INPUT_CANCEL`.
 
 Use `tui.getch()` for keyboard characters and navigation keys. Use
 `solaros.input.read()` for foreground touch, mouse, and joystick events.

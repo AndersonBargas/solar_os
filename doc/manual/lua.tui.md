@@ -30,9 +30,9 @@ tui.help("Enter open  Esc exit")
 
 `solaros.tui` draws into one buffered foreground frame. `refresh()` atomically
 commits the changed cells. It exposes constants
-`NORMAL`, `BOLD`, `INVERSE`, plus common key constants such as `KEY_UP`,
-`KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_CTRL_LEFT`, `KEY_CTRL_RIGHT`,
-`KEY_ESCAPE`, `KEY_PAGE_UP`, and `KEY_PAGE_DOWN`.
+`NORMAL`, `BOLD`, `INVERSE`, `ITALIC`, `UNDERLINE`, plus common key constants
+such as `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_CTRL_LEFT`,
+`KEY_CTRL_RIGHT`, `KEY_ESCAPE`, `KEY_PAGE_UP`, and `KEY_PAGE_DOWN`.
 
 Functions:
 
@@ -75,6 +75,10 @@ editable input row. Set `masked` to `true` to draw one `*` per UTF-8 character.
 The mask is render-only: `text` and the value returned by `input_edit()` remain
 unchanged, so a script must still avoid logging secrets and discard them when
 they are no longer needed.
+
+`input_edit(text, cursor, view, key, width, capacity)` applies one key to the
+editable text and returns the new text, cursor, view and action. The action is
+`INPUT_NONE`, `INPUT_CHANGED`, `INPUT_SUBMIT` or `INPUT_CANCEL`.
 
 Use `tui.getch()` for keyboard characters and navigation keys. Use
 `solaros.input.read()` for foreground touch, mouse, and joystick events.

@@ -185,9 +185,8 @@ theme, while `rgb(...)` remains literal. One-bit targets keep the existing
 luminance and ordered-dither path. Fonts
 are `FONT_SMALL`, `FONT_MONO`, `FONT_BOLD`, regular document fonts
 `FONT_MONO_12` through `FONT_MONO_24`, bold document fonts `FONT_BOLD_12`
-through `FONT_BOLD_24`, and matching italic/bold-italic constants. Italic
-constants currently map to the closest upright face in the trimmed firmware
-font set.
+through `FONT_BOLD_24`, and matching italic/bold-italic constants, which
+select the built-in italic faces.
 
 Functions:
 

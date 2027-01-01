@@ -106,6 +106,29 @@ numeric and named `gesture` and `direction`, `flags`, a source-specific `value`,
 and the original sensor `raw` word. AirWheel values are signed counter steps;
 32 steps approximate one revolution.
 
+The numeric fields match constants in `solaros.input`:
+
+- `source_class`: `SOURCE_KEYBOARD`, `SOURCE_TOUCH`, `SOURCE_MOUSE`,
+  `SOURCE_JOYSTICK`, `SOURCE_DPAD`, `SOURCE_BUTTONS`, `SOURCE_GESTURE` or
+  `SOURCE_OTHER`.
+- `capabilities`: a bit mask of `CAP_KEY_EVENTS`, `CAP_POINTER_ABSOLUTE`,
+  `CAP_POINTER_RELATIVE`, `CAP_POINTER_BUTTONS`, `CAP_SCROLL`,
+  `CAP_AXIS_EVENTS` and `CAP_GESTURE_EVENTS`.
+- `mode` and `action`: `MODE_ABSOLUTE` or `MODE_RELATIVE`, and `ACTION_MOVE`,
+  `ACTION_PRESS` or `ACTION_RELEASE`.
+- `buttons`: a bit mask of `BUTTON_PRIMARY`, `BUTTON_SECONDARY` and
+  `BUTTON_MIDDLE`.
+- `axis`: `AXIS_X`, `AXIS_Y`, `AXIS_Z`, `AXIS_RX`, `AXIS_RY` or `AXIS_RZ`.
+- `gesture`: the touch gestures above, or `GESTURE_FLICK`, `GESTURE_CIRCLE`,
+  `GESTURE_WAVE`, `GESTURE_PRESENCE` and `GESTURE_AIRWHEEL` from gesture sensors.
+- `direction`: `DIRECTION_NONE`, `DIRECTION_WEST`, `DIRECTION_EAST`,
+  `DIRECTION_NORTH`, `DIRECTION_SOUTH`, `DIRECTION_CENTER`,
+  `DIRECTION_CLOCKWISE`, `DIRECTION_COUNTERCLOCKWISE`, `DIRECTION_HORIZONTAL` or
+  `DIRECTION_VERTICAL`.
+- `flags`: a bit mask of `GESTURE_FLAG_EDGE`, `GESTURE_FLAG_DOUBLE`,
+  `GESTURE_FLAG_HAND_PRESENT`, `GESTURE_FLAG_HAND_HELD`,
+  `GESTURE_FLAG_HAND_INSIDE` and `GESTURE_FLAG_IN_PROGRESS`.
+
 ```python
 import solaros
 from solaros import input as device_input

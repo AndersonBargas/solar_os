@@ -183,6 +183,11 @@ results. Raw models expose named tensor inputs and outputs. See
 [Model inference](inference.md) and [Model bundles](model-bundles.md) for the
 shared Python/Lua contract.
 
+`solaros.stt` transcribes speech on the device with `transcribe` for WAV files
+and `listen` for the microphone. See
+[Local speech recognition](inference.md#local-speech-recognition) for the
+arguments, results and required model.
+
 `solaros.pipeline` runs QR or model processing as an OS-owned background job
 over stored images, camera streams, or JPEG RTSP feeds. Scripts can configure
 a job, exit, and read its latest structured result from another session.
