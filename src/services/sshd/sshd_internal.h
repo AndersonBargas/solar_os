@@ -31,6 +31,9 @@
 #define SSHD_WRITE_BEHIND 32768U
 #define SSHD_SHELL_INPUT 256U
 #define SSHD_SHELL_OUTPUT 2048U
+/* A shell whose client closed its input ends after waiting this long at
+ * its prompt. */
+#define SSHD_SHELL_EOF_QUIET_MS 500U
 #define SSHD_AUTHORIZED_KEYS_MAX 8192U
 #define SSHD_LIST_BATCH 4U
 #define SSHD_PEER_MAX 24U
@@ -56,6 +59,8 @@ typedef struct {
     uint8_t session;     /* Port shell session id. */
     bool attached;       /* Guarded by the shell lock. */
     bool ended;          /* The shell session is gone; worker only. */
+    bool input_eof;      /* The client will send nothing more; worker only. */
+    volatile bool reading; /* The shell's task is waiting for input. */
     volatile bool released; /* The shell let go of the port. */
     uint32_t checked_ms;
     SemaphoreHandle_t input_ready, output_space;

@@ -62,7 +62,9 @@ static esp_err_t port_read(void *user, uint8_t *bytes, size_t capacity, uint32_t
         if (pass || !timeout_ms) break;
         /* A detached shell is being stopped; just keep it from spinning. */
         if (!attached && timeout_ms > 50U) timeout_ms = 50U;
+        shell->reading = true;
         (void)xSemaphoreTake(shell->input_ready, pdMS_TO_TICKS(timeout_ms));
+        shell->reading = false;
     }
     return ESP_ERR_TIMEOUT;
 }
@@ -130,18 +132,39 @@ static size_t stream_read(void *stream, uint8_t *out, size_t capacity, bool *don
     sshd_shell_t *shell = stream;
     lock(shell);
     const size_t taken = ring_take(&shell->output, out, capacity);
+    const bool input_waiting = shell->input.size != 0U;
     unlock(shell);
     if (taken) {
         (void)xSemaphoreGive(shell->output_space);
+        shell->checked_ms = sshd_now_ms();
         return taken;
     }
     /* Idle: notice a shell that ended by itself ("exit"). */
     if (shell->released) shell->ended = true;
+    /* The client closed its input (a pipe into ssh, or no terminal at all):
+     * once the shell took what was sent, is waiting for more and has gone
+     * quiet, nothing more can happen in it. A command that is still
+     * running does not wait for input, so it is left to finish. */
+    if (shell->input_eof && !shell->ended) {
+        if (input_waiting || !shell->reading) {
+            shell->checked_ms = sshd_now_ms();
+        } else if (sshd_now_ms() - shell->checked_ms >= SSHD_SHELL_EOF_QUIET_MS) {
+            (void)solar_os_port_shell_stop(shell->session, true);
+            shell->ended = true;
+        }
+    }
     if (shell->ended) {
         *done = true;
         *exit_status = 0;
     }
     return 0;
+}
+
+static void stream_eof(void *stream)
+{
+    sshd_shell_t *shell = stream;
+    shell->input_eof = true;
+    shell->checked_ms = sshd_now_ms();
 }
 
 static void stream_resize(void *stream, uint16_t columns, uint16_t rows)
@@ -167,6 +190,7 @@ static const ssh_stream_ops_t shell_ops = {
     .window = stream_window,
     .write = stream_write,
     .read = stream_read,
+    .eof = stream_eof,
     .resize = stream_resize,
     .close = stream_close,
 };
@@ -200,6 +224,8 @@ bool sshd_shell_open(sshd_t *sshd, const ssh_stream_request_t *request,
             .rows = request->has_pty && request->rows ? request->rows : 24,
         };
         shell->released = false;
+        shell->input_eof = false;
+        shell->reading = false;
         if (solar_os_port_shell_start_with_options(&sshd->shell_context, shell->name, &options, false,
                                                    &shell->session) != ESP_OK) {
             lock(shell);
