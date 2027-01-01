@@ -139,7 +139,9 @@ Build a target:
 
 ```sh
 pio run -e solar_term
+pio run -e solar_term_lte
 pio run -e solar_synth
+pio run -e solar_writer
 pio run -e freenove_esp32_s3_display_4_0
 pio run -e qdtech_es3c28p
 pio run -e qdtech_es3n28p
@@ -151,8 +153,14 @@ pio run -e lilygo_t_hmi
 pio run -e thinknode_m9
 pio run -e waveshare_esp32_s3_sim7670g_4g
 pio run -e waveshare_esp32_s3_epaper_3_97
+pio run -e waveshare_esp32_p4_wifi6
+pio run -e waveshare_esp32_p4_wifi6_rev1_3
 pio run -e seeed_reterminal_e1001
 pio run -e seeed_reterminal_e1003
+pio run -e seeed_reterminal_sticky
+pio run -e seeed_epaper_101
+pio run -e seeed_sensecap_watcher
+pio run -e seeed_xiao_robot
 pio run -e m5stack_papermono
 pio run -e xteink_x4_pro
 pio run -e elecrow_crowpanel_esp32_s3_4_2_epaper
