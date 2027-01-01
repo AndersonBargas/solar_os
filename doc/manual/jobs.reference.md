@@ -983,6 +983,71 @@ Notes:
 - The log job starts from the latest entry, so it follows new logs rather than
   dumping the whole ring.
 
+## sshd
+
+SSH server: encrypted remote shells and SFTP file transfer. The listener is a
+background job; each shell a client opens is its own normal SolarOS port-shell
+session.
+
+Usage:
+
+```text
+job start sshd [port] [--password password]
+job stop sshd
+job status sshd
+```
+
+Examples:
+
+```text
+job start sshd
+job start sshd --password local-secret
+job start sshd 2222
+```
+
+From another computer:
+
+```text
+ssh user@device
+sftp user@device
+scp notes.txt user@device:/notes.txt
+```
+
+Notes:
+
+- The default port is `22`. Any user name is accepted; access is decided by
+  the key or the password.
+- Login with a public key is always available. Put the client's public key,
+  one per line in the OpenSSH format, in `/.ssh/authorized_keys`. Ed25519,
+  ECDSA P-256 and RSA keys are accepted. The file is read at each login, so a
+  key can be added or removed while the job runs.
+- `--password` adds password login. Without it, and without an
+  `authorized_keys` file, nobody can log in. The shell history keeps `****`
+  instead of the password.
+- The host keys (Ed25519 and ECDSA P-256) are created on the first start and
+  kept in `/.ssh/sshd_host_key`. `job status sshd` prints their fingerprints,
+  to compare with what the client shows on the first connection. Deleting
+  the file makes the next start create new keys.
+- Two clients can be connected at the same time, with up to three shells in
+  total. One connection can carry several shells and file transfers at once,
+  as OpenSSH's `ControlMaster` does. Further connections are closed at once
+  and counted as refused.
+- `sftp` and `scp` serve the whole storage tree, including `/.ssh`. Remote
+  command execution (`ssh device command`), port forwarding and agent
+  forwarding are not available. Commands can still be piped into a shell:
+  `echo mem | ssh -T user@device`.
+- The client's terminal type and window size select the terminal profile and
+  the shell dimensions, and window resizes are followed.
+- While a client is connected, sshd holds a low-latency Wi-Fi lease that
+  disables modem sleep. Disconnecting restores the normal Wi-Fi power-save
+  policy.
+- Disconnecting closes the client's shell sessions and releases any
+  foreground app or resource they own. Remote sessions do not run
+  `/.shell/startup`.
+- Stopping or restarting the job from one of its own shells closes that
+  connection. Start the job again from another console if the restart is
+  reported as busy.
+
 ## telnetd
 
 Remote Telnet shell server. The listener is a background job; each accepted
