@@ -113,9 +113,9 @@ for ESP32-S31 artifacts.
 | `amiga`, `apple2`, `c64`, `gameboy`, `mac`, `tiny386` | Supported | Supported |
 | `emotion`, `processor-himax`, `lua`, `robot`, `git`, `aogmaneo`, `jet` | Supported | Supported |
 | `uxn`, `uxncli` | Supported | Supported |
-| `cc`, `tinycc` | Supported | RV32 ELF writer available; requires an ILP32F code generator and target SDK support |
-| `livescript` | Supported | Xtensa code generator; requires a RISC-V backend |
-| `espdl` | Supported | Requires position-independent builds of the engine and FbsModel dependency |
+| `cc`, `tinycc` | Supported | Supported |
+| `livescript` | Supported | Supported |
+| `espdl`, `cactus` | Supported | Supported |
 | `messaging-meshcore`, `meshcore`, `meshcore-worker`, `meshcore-ble-worker` | Supported | Supported |
 | `messaging-reticulum`, `reticulum`, `reticulum-worker` | Supported | Supported |
 
@@ -124,11 +124,7 @@ arithmetic and integer-to-float compiler helpers where needed.
 `scripts/build_riscv_module_runtime.py` builds and caches position-independent
 Newlib C/math archives, GCC software floating-point routines, `libstdc++`, and
 the exception unwinder from the matching, pinned Espressif toolchain source
-revisions. Modules link these private archives when needed. The listed S3-only
-modules retain their existing target declarations until their RISC-V artifacts
-pass the same validation. The ESP-DL dependency distributes FbsModel as
-target-specific static archives. Its RV32 archives contain absolute instruction
-relocations that cannot be linked into the current native shared ELF format.
+revisions. Modules link these private archives when needed.
 Built-in components are independently selected by the firmware package resolver.
 The ESP-DL provider is maintained in [solaros-espdl](https://github.com/vulcanlogic/solaros-espdl).
 The generic inference service and public provider ABI remain in the firmware;
@@ -160,7 +156,8 @@ The compiler command also resolves its entry through this registry.
 The optional `cc` group reads the canonical `cc` and `tinycc` manifests from
 the sibling [solaros-tinycc](https://github.com/vulcanlogic/solaros-tinycc)
 checkout. Set `SOLAROS_TINYCC_DIR` to use a different local checkout.
-The compiler source is required when the group is enabled for ESP32-S3.
+The compiler source is required when the group is enabled for ESP32-S3,
+ESP32-P4 or ESP32-S31.
 
 The built-in entry contract accepts lifecycle ABI 1 apps, jobs, drivers and
 libraries. A foreground lifecycle ABI 2 app also names its compiled manifest
@@ -286,9 +283,8 @@ end-to-end deadline.
 Callers continue to own their worker task and response consumer; see
 [HTTP Client Service](https://github.com/nilseuropa/solar_os/blob/main/doc/http_client.md) for the native API and lifecycle.
 
-`service.webradio` owns the disk-backed user station catalog on the current
-storage root. `app.webradio`
-combines that catalog with the shared HTTP client, MP3 codec, generic audio
+`app.webradio` owns the disk-backed user station catalog on the current
+storage root. It combines that catalog with the shared HTTP client, MP3 codec, generic audio
 output service, and `service.signal-widgets`. The signal-widget package owns
 reusable signed-16-bit oscilloscope and DSP spectrum components; it depends on
 `service.dsp`, whose eligible ESP32-S3 FFT path uses PIE SIMD. WebRadio requires
