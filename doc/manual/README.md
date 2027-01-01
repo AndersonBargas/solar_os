@@ -28,9 +28,9 @@ This is the canonical documentation used by GitHub, the generated solar-os.eu we
 - [camera command](commands.hardware.md) — Initialize on first use; show sensor, settings, owner, leases, captures, and last error.
 - [can command](commands.hardware.md) — List the attached classic CAN controller and bitrate. See Classic CAN.
 - [cat command](commands.md) — Print a small text file.
-- [cc command](commands.md) — Compile native C applications and browse SDK headers. Install with pkg install cc on ESP32-S3 boards with PSRAM or enable the cc group in custom firmware. Bare cc and cc --help display usage successfully. See C development.
+- [cc command](commands.md) — Compile native C applications and browse SDK headers. Install with pkg install cc on ESP32-S3, ESP32-P4 and ESP32-S31 boards with PSRAM or enable the cc group in custom firmware. Bare cc and cc --help display usage successfully. See C development.
 - [cd command](commands.md) — Change current shell directory.
-- [charger command](commands.hardware.md) — List registered battery chargers, concrete drivers, and valid configuration ranges.
+- [charger command](commands.hardware.md) — List registered battery chargers, concrete drivers, and valid configuration ranges. A value that cannot be configured shows n/a.
 - [clear command](commands.md) — Clear the active shell terminal.
 - [close command](commands.md) — Close a display app, display shell, or retained port app, or stop a port shell session. The final interactive shell cannot be closed.
 - [commands command](commands.md) — List built-in shell commands.
@@ -125,6 +125,7 @@ This is the canonical documentation used by GitHub, the generated solar-os.eu we
 - [sshkey command](commands.md) — Show default SSH key status.
 - [status command](commands.md) — Print a system summary, including the last foreground-app exit code. Display shells under 32 columns default to the three-line clock, Wi-Fi, and battery summary. Use --full for the detailed report or --brief to select the short summary on any display shell.
 - [stream command](commands.md) — List dynamic typed stream endpoints.
+- [stt command](commands.md) — Transcribe WAV audio or a bounded microphone capture using a loaded transcription-capable model. Select the sole speech model automatically or specify its handle.
 - [suspend command](commands.md) — Turn off the primary display and temporarily use the lowpower profile while services and jobs continue. Press KEY or a keyboard key to resume.
 - [temperature command](commands.hardware.md) — List temperature providers or read the default or named sensor.
 - [time command](commands.hardware.md) — Show or set the local time.
@@ -206,7 +207,7 @@ This is the canonical documentation used by GitHub, the generated solar-os.eu we
 - [web application](apps.md#web) — Graphical browser for lightweight HTML pages, with an editable address bar, Back, Forward, Reload/Stop, Go, pointer navigation, and text zoom. Embedded and direct PNG, JPEG, GIF, and WebP images retain color on indexed-color displays; one-bit displays use grayscale decoding and dithering. Direct MJPEG URLs are shown as live video.
 - [webradio application](apps.md#webradio) — Stream a direct MP3 URL through the default registered audio output. On a graphical display shell, WebRadio opens a two-tab media-player GUI. The GUI uses compact controls, scrolling channels and fitted edit dialogs on small display targets. On UART, USB CDC, Telnet, SSH, and other text shells, it opens a station-list TUI.
 - [writer application](apps.md#writer) — Resumable graphical Markdown editor for PSRAM display boards. Inactive blocks are formatted like reader; the block containing the cursor and every block touched by a selection show their exact Markdown source. edit remains the portable text editor for port shells and boards without graphics or PSRAM.
-- [zoo application](apps.md#zoo) — Browse the hosted model zoo and install complete model bundles on mounted SD or flash storage. The text interface works on the display and VT100 port shells. It requires the Zoo package, ESP32-S3, and PSRAM. Networking is needed to refresh the catalog or download a bundle; browsing and removing installed bundles work offline.
+- [zoo application](apps.md#zoo) — Browse the hosted model zoo and install complete model bundles on mounted SD or flash storage. The text interface works on the display and VT100 port shells. It requires the Zoo package, an ESP32-S3, ESP32-P4 or ESP32-S31, and PSRAM. Networking is needed to refresh the catalog or download a bundle; browsing and removing installed bundles work offline.
 
 ## Background jobs
 
@@ -306,8 +307,8 @@ This is the canonical documentation used by GitHub, the generated solar-os.eu we
 - [Lua storage and files API](lua.storage.md) — Storage and files: storage
 - [Lua text user-interface API](lua.tui.md) — Build terminal applications from Lua
 - [Lua time and scheduling API](lua.time.md) — Time and scheduling: time, rtc, schedule
-- [Model bundles and pipelines](model-bundles.md) — Checked model manifests, reusable adapters, and resident file or stream inference
-- [Model inference](inference.md) — Load resident ESP-DL models from storage and execute named tensor inputs and outputs
+- [Model bundles and pipelines](model-bundles.md) — Checked model manifests, task providers, reusable adapters, and resident file or stream inference
+- [Model inference](inference.md) — Load resident models from storage for tensor inference and speech recognition
 - [Named runtime buses](buses.md) — Create and use resource-owned I2C, SPI, UART, MIDI, OneWire, and PS/2 buses
 - [Native foreground apps](native-app.md) — Install native apps, switch sessions, and use the foreground module API
 - [Native image pipelines](pipelines.md) — OS-owned image processing jobs with built-in or external processors and matching encoded samples
