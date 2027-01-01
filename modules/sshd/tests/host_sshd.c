@@ -6,6 +6,9 @@
  * The sftp subsystem serves the directory named by HOST_SSHD_ROOT (default
  * the current directory) as "/".
  *
+ * HOST_SSHD_TRICKLE=N makes the link take at most N bytes per step, as a
+ * slow network does.
+ *
  * Serves one connection at a time and exits after the first one closes when
  * HOST_SSHD_ONCE is set. Not a secure server; test use only. */
 #include <errno.h>
@@ -47,6 +50,7 @@ typedef struct {
 static char authorized_keys[16384];
 static size_t authorized_keys_size;
 static const char *password;
+static size_t trickle; /* HOST_SSHD_TRICKLE: most bytes the link takes per step. */
 
 static uint32_t now_ms(void)
 {
@@ -64,6 +68,13 @@ static int net_read(void *net, uint8_t *data, size_t capacity)
 
 static int net_write(void *net, const uint8_t *data, size_t size)
 {
+    /* A slow link: take a little, then nothing until the next step. */
+    if (trickle) {
+        static bool full;
+        full = !full;
+        if (!full) return 0;
+        if (size > trickle) size = trickle;
+    }
     const ssize_t n = write(*(int *)net, data, size);
     if (n >= 0) return (int)n;
     return errno == EAGAIN || errno == EINTR ? 0 : -1;
@@ -369,6 +380,7 @@ int main(int argc, char **argv)
     }
     password = argc > 3 ? argv[3] : NULL;
     if (getenv("HOST_SSHD_ROOT")) root = getenv("HOST_SSHD_ROOT");
+    if (getenv("HOST_SSHD_TRICKLE")) trickle = (size_t)atoi(getenv("HOST_SSHD_TRICKLE"));
     signal(SIGPIPE, SIG_IGN);
 
     static ssh_host_keys_t keys;
