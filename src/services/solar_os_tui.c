@@ -649,6 +649,10 @@ void solar_os_tui_end(solar_os_tui_t *tui)
     tui->alt_prefix_pending = false;
     tui_free_diff_buffers(tui);
     tui->diff_enabled = false;
+    if (tui->alternate_screen) {
+        tui->alternate_screen = false;
+        (void)solar_os_shell_io_set_alternate_screen(tui->io, false);
+    }
     if (tui_valid(tui)) {
         tui_set_attr(tui, tui->saved_attr);
         tui->draw_attr = tui->saved_attr;

@@ -28,6 +28,10 @@ struct solar_os_shell_io {
     bool cursor_visible;
     bool footer_enabled;
     bool ascii_only;
+    bool alternate_screen;
+    bool screen_restored;
+    size_t saved_cursor_row;
+    size_t saved_cursor_col;
     uint32_t screen_generation;
     const char *diagnostic_source;
     size_t diagnostic_line;
@@ -99,6 +103,15 @@ esp_err_t solar_os_shell_io_set_cursor(solar_os_shell_io_t *io, size_t row, size
 esp_err_t solar_os_shell_io_set_cursor_visible(solar_os_shell_io_t *io, bool visible);
 bool solar_os_shell_io_cursor_visible(const solar_os_shell_io_t *io);
 uint32_t solar_os_shell_io_screen_generation(const solar_os_shell_io_t *io);
+/* A full-screen app on a remote terminal draws on the terminal's alternate
+ * screen, so leaving it brings back what was there and keeps the app out of
+ * the scrollback. Only a port with ANSI controls has one; elsewhere this does
+ * nothing. */
+esp_err_t solar_os_shell_io_set_alternate_screen(solar_os_shell_io_t *io, bool enabled);
+bool solar_os_shell_io_alternate_screen(const solar_os_shell_io_t *io);
+/* True once after the alternate screen was left: the caller then keeps the
+ * restored screen instead of clearing it. */
+bool solar_os_shell_io_take_screen_restored(solar_os_shell_io_t *io);
 esp_err_t solar_os_shell_io_clear_line_from(solar_os_shell_io_t *io, size_t row, size_t col);
 esp_err_t solar_os_shell_io_redraw_line(solar_os_shell_io_t *io,
                                         size_t row,

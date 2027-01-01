@@ -1008,6 +1008,48 @@ uint32_t solar_os_shell_io_screen_generation(const solar_os_shell_io_t *io)
     return io != NULL ? io->screen_generation : 0U;
 }
 
+esp_err_t solar_os_shell_io_set_alternate_screen(solar_os_shell_io_t *io, bool enabled)
+{
+    if (io == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!shell_io_port_supports_ansi_controls(io) || io->alternate_screen == enabled) {
+        return ESP_OK;
+    }
+
+    io->alternate_screen = enabled;
+    io->screen_generation++;
+    if (enabled) {
+        io->saved_cursor_row = io->cursor_row;
+        io->saved_cursor_col = io->cursor_col;
+        io->cursor_row = 0;
+        io->cursor_col = 0;
+        io->screen_restored = false;
+        return shell_io_port_write_bytes(io, "\x1b[?1049h\x1b[H", strlen("\x1b[?1049h\x1b[H"));
+    }
+    /* The window may have been resized while the app was on screen. */
+    io->cursor_row = io->rows > 0 && io->saved_cursor_row >= io->rows ?
+        (size_t)io->rows - 1U : io->saved_cursor_row;
+    io->cursor_col = io->cols > 0 && io->saved_cursor_col >= io->cols ?
+        (size_t)io->cols - 1U : io->saved_cursor_col;
+    io->screen_restored = true;
+    return shell_io_port_write_bytes(io, "\x1b[?1049l", strlen("\x1b[?1049l"));
+}
+
+bool solar_os_shell_io_alternate_screen(const solar_os_shell_io_t *io)
+{
+    return io != NULL && io->alternate_screen;
+}
+
+bool solar_os_shell_io_take_screen_restored(solar_os_shell_io_t *io)
+{
+    const bool restored = io != NULL && io->screen_restored;
+    if (io != NULL) {
+        io->screen_restored = false;
+    }
+    return restored;
+}
+
 esp_err_t solar_os_shell_io_clear_line_from(solar_os_shell_io_t *io, size_t row, size_t col)
 {
     if (io == NULL) {

@@ -3517,15 +3517,27 @@ review = "7b755bbdeb019490fc5cc132b7e2bc859064c1969dfa661ca0c14f39aea39436"
 
 [internal.solar_os_shell_io_init_terminal]
 reason = "The session scheduler binds a terminal renderer to shell I/O. Application fallback adapters may bind the same terminal when no shell session exists."
-review = "3d55836b9aaac5d8f6fc74d47c8c7297d8b97a2f18325afd27f1062a2ba046af"
+review = "9ddc6f76a3ad6ab509759838eb87b58f60136b995ecea3c85c1d72eee7e6ba18"
 
 [internal.solar_os_shell_io_init_port]
 reason = "The port shell owner binds its retained transport handle and terminal geometry before exposing scoped shell I/O."
-review = "f1673b5b8475758973619d133e05198f6d4d42d336c648a183a0107749b3e1fd"
+review = "cc318e1d93b9bb8ca4b5794a8657d9a28897fcb1824dbb8c0c033c986dc44712"
 
 [internal.solar_os_shell_io_capture_output]
 reason = "The command dispatcher installs its output mirror for a fallback renderer when no persistent shell session owns output."
-review = "8374a9b69fa7c1c4003411cfa441baa9ea8304b896cd09f47c4e8a2370fe5ea5"
+review = "1495a15455a080744207410e1766257fa5400af33d9c6d7a59763323a10cf243"
+
+[internal.solar_os_shell_io_set_alternate_screen]
+reason = "The TUI screen and the port shell switch a remote terminal to its alternate screen around a full-screen app. Applications get it through the TUI screen service."
+review = "e011d4a5664dce00a52fe99a7633665ddbeef3449dd289e9949c22ff56bd2d52"
+
+[internal.solar_os_shell_io_alternate_screen]
+reason = "The TUI screen and the port shell read whether the remote terminal is on its alternate screen. Applications do not manage it."
+review = "f54072702c40a660dfb295b4db68d91408bf79124b3dcde21785985264fdcdba"
+
+[internal.solar_os_shell_io_take_screen_restored]
+reason = "The port shell learns that the terminal restored the shell's screen, and keeps it instead of clearing before the prompt."
+review = "25ef4dec4bbe869cebc6390ebd14303a2c8013a41b093df5418d0e2a6a63744d"
 
 [internal.solar_os_shutdown_note_failure]
 reason = "Core shutdown participants report a failed stage to the shutdown coordinator. Callers inspect the result through power.shutdown_status."
@@ -4293,7 +4305,7 @@ review = "91ad2d36a08189e8f17b23e557f274cf51b55afa148f89169999f38e24e5a4cf"
 
 [internal.solar_os_shell_io_with_fallback]
 reason = "The application host binds caller-owned terminal channel storage when it did not inherit a shell channel. Native code borrows the context channel through shell_io.current."
-review = "8bf07c957de8d85f657343c80a043a66ecfa6c14a52074ca03039defae02630d"
+review = "a5803c0bec7a20c7f8593fd1432c83c6a7165c8b7443d434188f38ecd7124339"
 
 [internal.solar_os_context_set_shell_io]
 reason = "The shell and application host install or detach their channel when entering a firmware context or constructing a terminal fallback."
@@ -4857,23 +4869,23 @@ review = "f679df041498257222d6d3aa94f594d107a1460c7f5b1676ff1f7f0ace032750"
 
 [internal.solar_os_tui_draw_progress_popup]
 reason = "Built-in apps share a progress dialog composed from the public popup and progress bar widgets."
-review = "f63b575cd8276e2fe2ad6ab28838833ec4240d608b3ca2f4209946986679c36b"
+review = "b0fed796ac118b5a324628b26949840986616492fef3be57e7c2172ddc6d026b"
 
 [internal.solar_os_tui_has_viewport]
 reason = "Core detects when a display can show a subset of the application screen."
-review = "08ccde2a0dbf372c88881f6f496bfdf892374916ba12e64b0b1a3f5108fc5a93"
+review = "f376e360433d29e35e695361deda89a9be228606dbeb7b6770bf5b14438d947b"
 
 [internal.solar_os_tui_pan]
 reason = "Core input moves the presented subset of the application screen."
-review = "fb735e00966efc9bf1546ae05d6a488c4e12d3bcdd046191606f6a80f974d54d"
+review = "97a2f4a3ab828d7f526904f3dd636762467635ce308401b2352a7f8c0478f7c7"
 
 [internal.solar_os_tui_prefer_text]
 reason = "Built-in dual-mode apps choose their initial UI based on the display canvas."
-review = "af51f3e45635da1b471fa6ecefc6d3b9b8a862bcb1267d48cc0e076b064a4573"
+review = "95304cf95e062343137489037803f8413ba2ff9943cd3869006cfe37c83b4845"
 
 [internal.solar_os_tui_screen_begin_minimum]
 reason = "Core selects minimum layout dimensions for built-in screens. Modules use the existing screen API."
-review = "07e0a24744627b134b0b0bc367ed135e391481833645b7749f4ae3eff986d444"
+review = "5890175fcb76b5ee5da65226d9e71c56c69544c8265d6c502ed1a61671c29998"
 
 [internal.solar_os_wifi_radio_started]
 reason = "The host random generator checks whether Wi-Fi is powered before using radio-backed hardware entropy."
@@ -4921,19 +4933,19 @@ review = "215aaf244aabcbcbecc0bae66bfbf404dc48ca64e6842522ecbd40b1ba37e00d"
 
 [internal.solar_os_tui_write_cell_span]
 reason = "Built-in TUI multiline rendering shares bounded buffer spans and the active terminal cell layout."
-review = "64769706171aca4483592a13667f561a4e00b2080659c68045580966628e59aa"
+review = "18f51971fd7895354f5ae1f74b814c1dde17d94a7e1a18d92133878426a8299e"
 
 [internal.solar_os_tui_text_line]
 reason = "Built-in TUI multiline controls share visual line boundaries with the active renderer."
-review = "5ca3868647dbddab27ecd0fd40a686713a4a33cb57111525d5a7620e07b2672e"
+review = "c7afca3bca63df2f93bd8fabe08b0fcdfd89e381298397374aa51d952bb734c1"
 
 [internal.solar_os_tui_text_columns]
 reason = "Core TUI controls calculate cursor columns with the active renderer's width policy."
-review = "1736f040b52e79e97bd6a4ce246afb0784cb2cd7ef9c0184e7f26a05ee3649ac"
+review = "b93d9b8cd0b03b2bd487996696fcdd10456ec3c9d2c7e5484844103c4704f885"
 
 [internal.solar_os_tui_text_offset_at_column]
 reason = "Built-in multiline controls map visual columns to grapheme-safe byte offsets."
-review = "31f23a0a2c624ac0383e1deec666e8a499fe39c04a3a748a9cdc9a3d91ecc943"
+review = "4ed3ea28eecd7a89ace6050e03acd41b32e97ae58dd993d96189512130b4aaf8"
 
 [internal.solar_os_utf8_grapheme_next]
 reason = "Core text editing uses byte-to-grapheme boundaries before dispatching app UI operations."
@@ -4961,11 +4973,11 @@ review = "83e9dfef64d977b17b6deb66a05913224fc1741a31b8783a92bced54735b9234"
 
 [internal.solar_os_tui_edit_prompt]
 reason = "Built-in scrolling prompts reuse the TUI editor with shell I/O cursor and viewport state."
-review = "e84c47c4a4bf00b6a714677e6f1e5768bbef985efdadb9f58cdf67232f369f93"
+review = "1e5691119130aec017117db9981b8f8ef1afad1589bc6728494ebde5213102bc"
 
 [internal.solar_os_tui_edit_password]
 reason = "Built-in network clients reuse bounded UTF-8 editing and mask credential echo."
-review = "d186d4f62077bef4ecb6e755da9ea6f7df062cde15777c66391fa49c42e47ca8"
+review = "6c4a831d40c506d1ee04f9993e8524ca8f300c8efd55c79cecf4fcd75d590076"
 
 [internal.solar_os_storage_join_child]
 reason = "OS filesystem callers join literal names using a common capacity checked path builder."

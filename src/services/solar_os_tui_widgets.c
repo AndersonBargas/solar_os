@@ -88,9 +88,20 @@ esp_err_t solar_os_tui_screen_begin(solar_os_tui_t *tui, solar_os_context_t *ctx
 esp_err_t solar_os_tui_screen_begin_minimum(solar_os_tui_t *tui, solar_os_context_t *ctx,
                                            uint16_t cols, uint16_t rows)
 {
+    /* A remote terminal gets its own screen for the app, so the shell's text
+     * comes back when the app ends. Entering first lets the TUI start from
+     * the cursor and screen state of that new screen. */
+    solar_os_shell_io_t *io = ctx != NULL ? solar_os_context_shell_io(ctx) : NULL;
+    const bool entered = io != NULL && !solar_os_shell_io_alternate_screen(io) &&
+        solar_os_shell_io_set_alternate_screen(io, true) == ESP_OK &&
+        solar_os_shell_io_alternate_screen(io);
     esp_err_t err = solar_os_tui_begin(tui, ctx);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        if (entered) (void)solar_os_shell_io_set_alternate_screen(io, false);
+        return err;
+    }
     tui->screen_active = true;
+    tui->alternate_screen = entered;
     tui->saved_status_bar_visible = tui->terminal != NULL &&
         solar_os_terminal_status_bar_visible(tui->terminal);
     const bool compact = solar_os_tui_screen_should_fullscreen(

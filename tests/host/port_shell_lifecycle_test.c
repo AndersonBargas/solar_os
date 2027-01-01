@@ -124,6 +124,7 @@ static int solar_os_task_create_pinned_internal(void (*entry)(void *), const cha
 #define port_app_end_graphics(state) assert((state)->used)
 #define solar_os_shell_session_io(created) (&(created)->io)
 #define solar_os_shell_io_kind(io) ((void)(io), 1)
+#define solar_os_shell_io_set_alternate_screen(io, enabled) (assert((io) && !(enabled)), 0)
 #define solar_os_shell_io_set_cursor_visible(io, visible) assert((io) && (visible))
 #define solar_os_shell_io_newline(io) assert(io)
 #define solar_os_shell_io_writeln(io, text) assert((io) && strcmp((text), "shell stopped") == 0)

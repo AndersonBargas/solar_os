@@ -15,6 +15,7 @@ typedef struct solar_os_tui {
     solar_os_shell_io_t fallback_io;
     solar_os_terminal_t *terminal;
     bool screen_active;
+    bool alternate_screen;
     bool fullscreen;
     bool alt_prefix_pending;
     bool saved_status_bar_visible;

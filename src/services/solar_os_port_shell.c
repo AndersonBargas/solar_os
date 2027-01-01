@@ -55,6 +55,7 @@ typedef struct {
     bool used;
     bool started;
     bool suspended;
+    bool alternate_screen;
     bool has_return_session;
     uint8_t id;
     uint8_t return_session_id;
@@ -629,7 +630,12 @@ static void port_shell_show_prompt(port_shell_state_t *state,
     port_shell_reset_terminal_state(state);
     const bool preserve_terminal =
         solar_os_context_take_terminal_preserve(&state->ctx);
-    if (io != NULL && (!allow_terminal_preserve || !preserve_terminal)) {
+    /* Leaving the alternate screen brings the shell's own text back, so
+     * nothing of the app is left to clear. */
+    (void)solar_os_shell_io_set_alternate_screen(io, false);
+    const bool screen_restored = solar_os_shell_io_take_screen_restored(io);
+    if (io != NULL && !screen_restored &&
+        (!allow_terminal_preserve || !preserve_terminal)) {
         solar_os_shell_io_clear(io);
     } else if (io != NULL && solar_os_shell_io_cursor_col(io) != 0U) {
         solar_os_shell_io_newline(io);
@@ -643,9 +649,11 @@ static void port_shell_clear_for_transition(port_shell_state_t *state)
         return;
     }
     (void)solar_os_context_take_terminal_preserve(&state->ctx);
+    solar_os_shell_io_t *io = solar_os_shell_session_io(state->session);
+    (void)solar_os_shell_io_set_alternate_screen(io, false);
+    (void)solar_os_shell_io_take_screen_restored(io);
     port_shell_reset_terminal_state(state);
-    (void)solar_os_shell_io_clear(
-        solar_os_shell_session_io(state->session));
+    (void)solar_os_shell_io_clear(io);
 }
 
 static esp_err_t port_app_resume(port_shell_state_t *state,
@@ -665,6 +673,10 @@ static esp_err_t port_app_resume(port_shell_state_t *state,
     state->utf8_len = 0;
     solar_os_context_set_app_class(&state->ctx, session->app_class);
     if (session->started && session->app->resume != NULL) {
+        if (session->alternate_screen) {
+            (void)solar_os_shell_io_set_alternate_screen(
+                solar_os_shell_session_io(state->session), true);
+        }
         port_shell_reset_terminal_state(state);
         (void)solar_os_shell_io_clear(
             solar_os_shell_session_io(state->session));
@@ -690,6 +702,10 @@ static esp_err_t port_app_suspend(port_shell_state_t *state,
     if (session->app->suspend != NULL) {
         solar_os_app_suspend(session->app, &state->ctx);
     }
+    /* The prompt leaves the alternate screen; the app gets it back when it
+     * resumes. */
+    session->alternate_screen = solar_os_shell_io_alternate_screen(
+        solar_os_shell_session_io(state->session));
     port_app_update_title(state, session);
     portENTER_CRITICAL(&port_shells_lock);
     session->suspended = true;
@@ -1220,6 +1236,7 @@ static void port_shell_cleanup(port_shell_state_t *state)
 
         solar_os_shell_io_t *io = solar_os_shell_session_io(state->session);
         if (io != NULL && solar_os_shell_io_kind(io) != SOLAR_OS_SHELL_IO_KIND_NONE) {
+            (void)solar_os_shell_io_set_alternate_screen(io, false);
             solar_os_shell_io_set_cursor_visible(io, true);
             solar_os_shell_io_newline(io);
             solar_os_shell_io_writeln(io, "shell stopped");
