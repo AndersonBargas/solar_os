@@ -12,8 +12,12 @@
 /* Do not build a data packet for less room than this unless the client's
  * limits force it; small packets waste cipher and TCP work. */
 #define DATA_ROOM_MIN 512U
-/* Room needed to finish a channel: EOF, exit-status and CLOSE. */
-#define FINISH_ROOM 160U
+/* Room needed to finish a channel: EOF, exit-status and CLOSE. Room is
+ * what one packet may carry, so this also covers the wire overhead of the
+ * other two with the largest MAC (2 x 88 bytes) on top of 34 of payload. */
+#define FINISH_ROOM 256U
+/* Payload of a window adjustment. */
+#define ADJUST_ROOM 9U
 #define COMMAND_MAX 256U
 /* Largest receive window ever advertised. */
 #define WINDOW_MAX 0x40000000U
@@ -143,6 +147,9 @@ static bool window_update(ssh_conn_t *conn, ssh_channel_t *channel)
     const size_t wanted = channel->ops->window(channel->stream);
     const uint32_t target = wanted > WINDOW_MAX ? WINDOW_MAX : (uint32_t)wanted;
     if (target <= channel->local_window || target - channel->local_window < (target + 1U) / 2U) return false;
+    /* The pump calls this with whatever room a slow link has left, which
+     * can be none at all: the adjustment then waits for the next step. */
+    if (ssh_tx_room(conn) < ADJUST_ROOM) return false;
     ssh_writer_t w;
     ssh_tx_begin(conn, &w, SSH_MSG_CHANNEL_WINDOW_ADJUST);
     ssh_put_u32(&w, channel->remote_id);

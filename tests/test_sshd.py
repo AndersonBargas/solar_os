@@ -61,22 +61,29 @@ class SshdInteropTest(unittest.TestCase):
         cls.askpass.chmod(0o700)
         cls.files = cls.stage / 'served'
         cls.files.mkdir()
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            cls.port = probe.getsockname()[1]
+        cls.binary, cls.authorized = binary, authorized
         cls.log = open(cls.stage / 'server.log', 'wb')
         cls.addClassCleanup(cls.log.close)
-        cls.server = subprocess.Popen([str(binary), str(cls.port), str(authorized), 'correct horse'],
-                                      env=dict(os.environ, HOST_SSHD_ROOT=str(cls.files)),
-                                      stdout=cls.log, stderr=cls.log)
+        cls.server, cls.port = cls.start_server()
         cls.addClassCleanup(cls.stop_server)
+
+    @classmethod
+    def start_server(cls, **environment):
+        """Run the harness on a free port; returns the process and the port."""
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        server = subprocess.Popen([str(cls.binary), str(port), str(cls.authorized), 'correct horse'],
+                                  env=dict(os.environ, HOST_SSHD_ROOT=str(cls.files), **environment),
+                                  stdout=cls.log, stderr=cls.log)
         deadline = time.monotonic() + 10
         while True:
             try:
-                socket.create_connection(('127.0.0.1', cls.port), timeout=1).close()
-                break
+                socket.create_connection(('127.0.0.1', port), timeout=1).close()
+                return server, port
             except OSError:
-                if time.monotonic() > deadline or cls.server.poll() is not None:
+                if time.monotonic() > deadline or server.poll() is not None:
+                    server.kill()
                     raise RuntimeError('host_sshd did not start')
                 time.sleep(0.05)
 
@@ -90,9 +97,9 @@ class SshdInteropTest(unittest.TestCase):
         self.log.flush()
         self.assertNotIn(b'Sanitizer', (self.stage / 'server.log').read_bytes())
 
-    def options(self, key='ed25519', *extra):
+    def options(self, key='ed25519', *extra, port=None):
         """Client options shared by ssh, sftp and scp; key None means no public key."""
-        settings = [f'Port={self.port}', 'UserKnownHostsFile=/dev/null', 'StrictHostKeyChecking=no',
+        settings = [f'Port={port or self.port}', 'UserKnownHostsFile=/dev/null', 'StrictHostKeyChecking=no',
                     'LogLevel=ERROR', 'IdentitiesOnly=yes', 'ConnectTimeout=10', *extra]
         settings.append(f'IdentityFile={self.keys.get(key, key)}' if key else 'PubkeyAuthentication=no')
         options = ['-F', '/dev/null']
@@ -175,6 +182,32 @@ class SshdInteropTest(unittest.TestCase):
                                      for path in top.rglob('*'))
         self.assertEqual(listing(local / 'copy'), listing(local / 'tree'))
         self.assertEqual(listing(self.files / 'tree'), listing(local / 'tree'))
+
+    def test_slow_link_with_every_cipher_and_mac(self):
+        """A link that takes a little at a time leaves the send buffer nearly
+        full; no packet the server adds on its own may overflow it."""
+        server, port = self.start_server(HOST_SSHD_TRICKLE='1440')
+        self.addCleanup(server.wait, 10)
+        self.addCleanup(server.terminate)
+        payload = os.urandom(300000)
+        (self.files / 'slow.bin').write_bytes(payload)
+        self.addCleanup((self.files / 'slow.bin').unlink)
+        suites = [('chacha20-poly1305@openssh.com', None)] + [(cipher, mac) for cipher in CIPHERS for mac in MACS]
+        for cipher, mac in suites:
+            with self.subTest(cipher=cipher, mac=mac):
+                extra = [f'Ciphers={cipher}'] + ([f'MACs={mac}'] if mac else [])
+                target = self.stage / 'slow-copy.bin'
+                target.unlink(missing_ok=True)
+                result = subprocess.run(['sftp', *self.options('ed25519', *extra, 'BatchMode=yes', port=port),
+                                         f'user@127.0.0.1:/slow.bin', str(target)], capture_output=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(target.read_bytes(), payload)
+                # A command's output, then the three packets that end its channel.
+                result = subprocess.run(['ssh', *self.options('ed25519', *extra, 'BatchMode=yes', port=port),
+                                         'user@127.0.0.1', 'head -c 100000 /dev/zero; exit 3'],
+                                        capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+                self.assertEqual((result.returncode, len(result.stdout)), (3, 100000), result.stderr)
+        self.assertIsNone(server.poll(), 'the slow server died')
 
 
 if __name__ == '__main__':
